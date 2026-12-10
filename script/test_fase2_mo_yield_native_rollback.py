@@ -41,22 +41,39 @@ if requested_id:
         raise RuntimeError("STOP: YA_MO_YIELD_BATCH_ID must be an integer")
     batches = Batch.browse(int(requested_id)).exists()
 else:
-    batches = Batch.search([
-        ("state", "=", "production_ok"),
-        ("ya_pp1_design_b_snapshot", "!=", False),
-    ])
+    # Include legacy production_ok batches only for diagnostics; the PP1
+    # snapshot gate below still excludes them from the native action.
+    batches = Batch.search([("state", "=", "production_ok")])
+print("BATCHES_SCANNED:", len(batches))
 for batch in batches:
+    label = (batch.id, str(batch.delivery_date), batch.slot)
     if not batch.ya_pp1_design_b_snapshot:
+        print("BATCH_SKIPPED:", label, "NO_PP1_DESIGN_B_SNAPSHOT")
         continue
     final = Final.search([("batch_id", "=", batch.id)])
     if len(final) != 1 or not final.ya_pp2_design_b_snapshot:
+        print("BATCH_SKIPPED:", label, "PP2_NOT_FINALIZED",
+              "FINALIZATION_COUNT:", len(final))
         continue
-    if (batch.ya_fg_transfer_ids or final.line_ids.ya_mo2_fg_picking_ids
-            or batch.ya_store_delivery_ids or batch.ya_package_assembly_mo_ids
-            or batch.allocation_ids):
+    mo1 = batch.line_ids.mapped("mo_id")
+    mo2 = final.line_ids.mapped("mo_id")
+    blockers = {
+        "MO1_PICKINGS": len(batch.ya_fg_transfer_ids),
+        "MO2_PICKINGS": len(final.line_ids.ya_mo2_fg_picking_ids),
+        "STORE_DELIVERIES": len(batch.ya_store_delivery_ids),
+        "PACKAGE_ASSEMBLY_MOS": len(batch.ya_package_assembly_mo_ids),
+        "ALLOCATIONS": len(batch.allocation_ids),
+    }
+    print("BATCH_STATUS:", label, "MO1:", len(mo1), "MO2:", len(mo2),
+          "MO1_DONE:", len(mo1.filtered(lambda m: m.state == "done")),
+          "MO2_DONE:", len(mo2.filtered(lambda m: m.state == "done")),
+          "DOWNSTREAM_LINK_COUNTS:", blockers)
+    if any(blockers.values()):
+        print("BATCH_SKIPPED:", label, "EXISTING_TRANSFER_OR_DISTRIBUTION")
         continue
-    mos = batch.line_ids.mapped("mo_id") | final.line_ids.mapped("mo_id")
+    mos = mo1 | mo2
     if not mos or any(m.state != "done" for m in mos):
+        print("BATCH_SKIPPED:", label, "NO_MO_OR_NOT_ALL_DONE")
         continue
     variances = []
     invalid = False
@@ -68,17 +85,21 @@ for batch in batches:
         if not finished or any(m.state != "done" or
                                m.location_dest_id != mo.location_dest_id
                                for m in finished):
+            print("BATCH_SKIPPED:", label, "INVALID_FINISHED_MOVES", mo.name)
             invalid = True
             break
         actual = sum(m.product_uom._compute_quantity(
             m.quantity, mo.product_id.uom_id, round=False) for m in finished)
         if actual <= 0 or abs(actual - round(actual)) > 1e-7:
+            print("BATCH_SKIPPED:", label, "INVALID_ACTUAL_QUANTITY", mo.name, actual)
             invalid = True
             break
         if abs(expected - actual) > 1e-7:
             variances.append((mo.name, expected, actual))
     if not invalid and variances:
         candidates.append((batch, final, variances))
+    elif not invalid:
+        print("BATCH_SKIPPED:", label, "NO_NATIVE_YIELD_VARIANCE")
 
 print("ELIGIBLE_VARIANCE_BATCHES:", [
     {"batch_id": b.id, "date": str(b.delivery_date), "slot": b.slot,
