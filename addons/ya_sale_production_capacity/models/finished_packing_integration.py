@@ -104,8 +104,12 @@ class PackingBatchFinishedIntegration(models.Model):
                     actual=sum(m.product_uom._compute_quantity(m.quantity,product.uom_id,round=False)
                                for m in finished)
                     planned=mo.product_uom_id._compute_quantity(mo.product_qty,product.uom_id,round=False)
-                    if abs(actual-qty)>1e-7 or abs(planned-qty)>1e-7:
-                        raise UserError(_("Qty hasil produksi berbeda; rekonsiliasi: %s") % mo.name)
+                    # Frozen PP1/PP2 determines the plan, never the physical yield.
+                    # Both under- and over-production are permitted only when
+                    # recorded by native Done finished stock moves.
+                    if (abs(planned-qty)>1e-7 or actual<=0
+                            or abs(actual-round(actual))>1e-7):
+                        raise UserError(_("Bukti hasil produksi native belum valid: %s") % mo.name)
             # Fase1 native generator remains one picking per kitchen.
             super().action_ya_fg_move_to_packing()
             # Retain tested independent MO2 native source links. Operator
