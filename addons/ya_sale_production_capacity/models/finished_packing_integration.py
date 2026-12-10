@@ -10,6 +10,7 @@ from odoo.tools import float_compare
 from odoo.addons.ya_store_ro.models.packing_lock import lock_ro_slot
 from .pp1_native_sources import DB, PP1SourceError
 from .final_packing_supply import read_final_packing_kitchen_supply
+from .production_yield_rules import ProductionYieldError, reconcile_finished_yield
 
 
 class PackingBatchFinishedIntegration(models.Model):
@@ -48,11 +49,32 @@ class PackingBatchFinishedIntegration(models.Model):
         if self.env.cr.dbname != DB or not self.ya_pp1_design_b_snapshot:
             return super()._ya_fg_finished_mo_transfer_qty(mo, done_qty)
         scrap = mo._ya_fg_done_kitchen_scrap_qty()
-        net = done_qty - scrap
-        if scrap > done_qty + 1e-7 or net <= 0 or abs(net - round(net)) > 1e-7:
-            raise UserError(_("MO1 finished output/scrap needs reconciliation: %s")
+        # Same exact untracked/ownerless kitchen quant contract as MO2.
+        # The base Fase1 generator checked only gross physical stock; this
+        # Fase2 hook also checks native reserved/free before constructing
+        # the batch picking. Native confirm/assign remains authoritative.
+        quants = self.env["stock.quant"].sudo().search([
+            ("company_id", "=", mo.company_id.id),
+            ("product_id", "=", mo.product_id.id),
+            ("location_id", "=", mo.location_dest_id.id),
+            ("lot_id", "=", False),
+            ("package_id", "=", False),
+            ("owner_id", "=", False),
+        ])
+        physical = sum(quants.mapped("quantity"))
+        reserved = sum(quants.mapped("reserved_quantity"))
+        planned = mo.product_uom_id._compute_quantity(
+            mo.product_qty, mo.product_id.uom_id, round=False)
+        try:
+            result = reconcile_finished_yield(
+                planned, done_qty, scrap, physical - reserved)
+        except ProductionYieldError as exc:
+            raise UserError(_("MO1 native FG output, scrap, or free stock: %s — %s")
+                            % (mo.name, str(exc))) from exc
+        if not result["has_transferable_stock"]:
+            raise UserError(_("MO1 has no finished goods remaining after scrap: %s")
                             % mo.name)
-        return int(round(net))
+        return result["transfer_ceiling_qty"]
 
     def action_ya_fg_open_transfers(self):
         self.ensure_one()
