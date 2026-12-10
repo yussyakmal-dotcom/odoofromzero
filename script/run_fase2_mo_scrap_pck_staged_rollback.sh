@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 CONF=/etc/odoo19.conf
 PY=/opt/odoo19/venv/bin/python3
 BASE=9e6be36e8c699b6cdebf15d17e00dbfa22b2c3f4
-CANDIDATE=2449f0d2cac4a3b67b66d195d84cdd13633cd09a
+CANDIDATE=038287c6bb6810f3409928fff10b92a13ea63c7e
 ADDON=ya_sale_production_capacity
 sudo -v
 git merge-base --is-ancestor "$CANDIDATE" origin/main
@@ -157,7 +157,18 @@ hook='''    # Candidate native guard must reject taking another MO's output, eve
     assert new_supply["scrap_proofs"]==supply["scrap_proofs"]
     row=next(r for r in new_supply["rows"] if r["product_id"]==product.id)
     assert row["pck_physical"]==pck0[0]-1 and row["pck_reserved"]==pck0[1]
-    assert row["slot_supply_upper_bound"]==min(497,row["pck_free"])
+    assert row["mo1_mo2_received_qty"]==497
+    assert row["pck_linked_scrapped_qty"]==1 and row["remaining_receipt_qty"]==496
+    assert row["slot_supply_upper_bound"]==min(496,row["pck_free"])
+    assert new_supply["pck_scrap_proofs"]==[dict(picking_id=fg1.id,
+        scrap_id=pck_scrap.id,move_id=pck_scrap.move_ids.id,product_id=product.id,qty=1)]
+    batch.invalidate_recordset()
+    assert batch.ya_fg_display_status=="transferred",batch.ya_fg_display_status
+    assert "Scrap PCK:" in batch.ya_fg_detail_html
+    from odoo.addons.ya_sale_production_capacity.models.final_packing_demand import read_final_packing_demand
+    demand=read_final_packing_demand(batch)
+    assert demand["supply"]==new_supply
+    print("POST_PRODUKSI_READ_ONLY_NET_SUPPLY_PASS")
     print("PCK_SCRAP_RECEIPT_HISTORY_UNCHANGED_PASS:",row)
     assert batch._ya_pp1_frozen_facts()==frozen and final._ya_pp2_frozen_facts()==pp2
     assert not batch.ya_store_delivery_ids and not batch.ya_package_assembly_mo_ids and not batch.allocation_ids
