@@ -31,7 +31,16 @@ FILES=(
 )
 
 [[ -d "$REPO" ]] || fail "Repository checkout missing: $REPO"
-[[ -f "$CONF" && -x "$PYTHON" ]] || fail "Odoo 19 config/Python missing"
+# Feri's unprivileged test can report a false "missing" for protected paths.
+# Check existence and runtime access separately; do not guess alternate paths.
+echo "ODOO_CONFIG_PATH: $CONF"
+echo "ODOO_PYTHON_PATH: $PYTHON"
+sudo -v || fail "sudo access required for deployment preflight"
+sudo test -f "$CONF" || fail "Odoo configuration file not found (checked with sudo): $CONF"
+sudo test -x "$PYTHON" || fail "Odoo Python missing or not executable (checked with sudo): $PYTHON"
+sudo -u odoo19 test -r "$CONF" || fail "Odoo service user cannot read configuration: $CONF"
+sudo -u odoo19 test -x "$PYTHON" || fail "Odoo service user cannot execute Python: $PYTHON"
+echo "ODOO_CONFIG_AND_PYTHON_PREFLIGHT: PASS"
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null || fail "Invalid Git checkout"
 
 # Only configured Odoo addons roots may be deployment targets. Never assume
