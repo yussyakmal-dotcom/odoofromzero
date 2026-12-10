@@ -55,8 +55,15 @@ def read_final_packing_kitchen_supply(batch):
                 for m in moves),"Native MO finished moves incomplete")
         actual=whole(sum(m.product_uom._compute_quantity(m.quantity,product.uom_id,round=False)
                     for m in moves),mo.id)
-        require(actual==qty,"Native MO output discrepancy; reconcile")
-        return actual
+        # Frozen PP1/PP2 planned Qty must still match native MO plan.
+        # Native finished Done may be less/more. Only verified DONE kitchen
+        # FG scrap reduces the expected handoff receipt; PCK scrap happens
+        # AFTER receipt and is already reflected in PCK free quant.
+        scrap=mo._ya_fg_done_kitchen_scrap_qty()
+        require(actual>0 and scrap<=actual,"Native finished output/scrap discrepancy")
+        net=whole(actual-scrap,mo.id)
+        require(net>0,"No eligible output left after kitchen finished-goods scrap")
+        return net
     def picking_qty(picking,wh):
         require(picking.state=="done" and picking.company_id==env.company
                 and picking.picking_type_id==wh.int_type_id
