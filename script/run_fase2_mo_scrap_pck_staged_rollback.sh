@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 CONF=/etc/odoo19.conf
 PY=/opt/odoo19/venv/bin/python3
 BASE=9e6be36e8c699b6cdebf15d17e00dbfa22b2c3f4
-CANDIDATE=038287c6bb6810f3409928fff10b92a13ea63c7e
+CANDIDATE=5c803adbb45b77a19bc68afa5eaab6a74c83fe60
 ADDON=ya_sale_production_capacity
 MODE="${1:---scrap}"
-case "$MODE" in --scrap|--yield-regression) ;; *) echo "STOP_UNKNOWN_MODE: $MODE"; exit 2;; esac
+case "$MODE" in --scrap|--yield-regression|--early-scrap) ;; *) echo "STOP_UNKNOWN_MODE: $MODE"; exit 2;; esac
 sudo -v
 git merge-base --is-ancestor "$CANDIDATE" origin/main
 CONFIGURED="$(sudo "$PY" - "$CONF" <<'PY'
@@ -60,7 +60,7 @@ YA_SCRAP_STAGED_TEST_MODE="$MODE" python3 - <<'PY' | sudo -u odoo19 env YA_ROLLB
 import os
 from pathlib import Path
 mode=os.environ["YA_SCRAP_STAGED_TEST_MODE"]
-fixture=Path("script/test_fase2_mo_scrap_native_rollback.py" if mode=="--scrap"
+fixture=Path("script/test_fase2_mo_scrap_native_rollback.py" if mode!="--yield-regression"
     else "script/test_fase2_mo_yield_fixture_rollback.py").read_text()
 prelude='''import os, inspect
 from pathlib import Path
@@ -180,10 +180,72 @@ hook='''    # Candidate native guard must reject taking another MO's output, eve
 '''
 needle="    success=True\nfinally:"
 assert fixture.count(needle)==1
-if mode=="--scrap":
+if mode=="--early-scrap":
+    # Move only MO1 Produce + Scrap before PP2. All normal release, SO
+    # review, MR and native picking actions stay in the original fixture.
+    # Use the existing native Scrap form action, under ordinary MRP +
+    # Inventory User rights, not the inventory-manager test account.
+    produce_start=fixture.index("    for native in mos:")
+    produce_end=fixture.index("    assert len(expected_waves)==3",produce_start)
+    produce=fixture[produce_start:produce_end]
+    setup_start=fixture.index("    loss=env[",produce_end)
+    scrap_start=fixture.index("    for native in mos:",setup_start)
+    scrap_end=fixture.index("    assert len(proof)==2",scrap_start)
+    setup=fixture[setup_start:scrap_start]
+    scrap_loop=fixture[scrap_start:scrap_end]
+    old_create='''        action=native.button_scrap()
+        assert action["res_model"]=="stock.scrap"
+        assert action["context"]["default_production_id"]==native.id
+        assert pid in action["context"]["product_ids"]
+        scrap=remember(native.env["stock.scrap"].with_context(action["context"]).create({
+            "production_id":native.id,"company_id":company.id,"product_id":pid,
+            "product_uom_id":native.product_id.uom_id.id,"scrap_qty":qty,
+            "location_id":source_stock.id,"scrap_location_id":loss.id,
+            "scrap_reason_tag_ids":[(6,0,tag.ids)],"should_replenish":False}))'''
+    new_create='''        operator_mo=native.with_user(operator)
+        action=operator_mo.button_scrap()
+        assert action["res_model"]=="stock.scrap"
+        assert action["context"]["default_production_id"]==native.id
+        assert action["context"]["product_ids"]==[pid]
+        assert action["context"]["default_product_id"]==pid
+        assert action["context"]["default_location_id"]==source_stock.id
+        assert action["context"]["default_scrap_location_id"]==loss.id
+        scrap=remember(operator_mo.env["stock.scrap"].with_context(action["context"]).create({
+            "scrap_qty":qty,"scrap_reason_tag_ids":[(6,0,tag.ids)]}))
+        assert scrap.production_id==native and scrap.product_id==native.product_id
+        assert scrap.create_uid==operator and not scrap.should_replenish'''
+    assert scrap_loop.count(old_create)==1
+    operator_loop=scrap_loop.replace(old_create,new_create)
+    operator_loop=operator_loop.replace("        move=remember(scrap.move_ids)",
+        "        assert scrap.write_uid==operator\n        scrap=scrap.with_env(native.env)\n        move=remember(scrap.move_ids)")
+    # Remove original setup/loops after PP2; retain proof assertions.
+    fixture=fixture[:scrap_start]+operator_loop.replace("for native in mos:","for native in mos-mo:",1)+fixture[scrap_end:]
+    fixture=fixture[:setup_start]+fixture[scrap_start:]
+    # Recompute offsets by exact anchors after moving the Scrap setup.
+    fixture=fixture.replace(produce,produce.replace("for native in mos:","for native in mos-mo:",1),1)
+    fixture=fixture.replace("    expected_fg=defaultdict(float)\n    expected_waves={}\n","",1)
+    early='''    operator=remember(user("__ya_scrap_operator_rollback__@example.invalid",
+        ["mrp.group_mrp_user","stock.group_stock_user"]))
+    assert not operator.has_group("stock.group_stock_manager")
+    assert not operator.has_group("mrp.group_mrp_manager")
+    expected_fg=defaultdict(float)
+    expected_waves={}
+'''+produce.replace("for native in mos:","for native in [mo]:",1)+setup+operator_loop.replace("for native in mos:","for native in [mo]:",1)+'''    assert not Final.search_count([("batch_id","=",batch.id)])
+    assert len(proof)==1 and proof[0][6]==249
+    assert batch._ya_pp1_frozen_facts()==frozen
+    print("MO1_SCRAP_BEFORE_PP2_OPERATOR_PASS:",proof[0])
+'''
+    anchor="    issue_material(batch,\"mr1\",\"full\")\n"
+    assert fixture.count(anchor)==1
+    fixture=fixture.replace(anchor,anchor+early,1)
+    fixture=fixture.replace("    pp2=final._ya_pp2_frozen_facts()",
+        "    pp2=final._ya_pp2_frozen_facts()\n    fact=next(r for r in pp2[\"sku_forecasts\"] if r[\"product_id\"]==product.id)\n    assert fact[\"preexisting_mo1_qty\"]==250\n    print(\"PP2_FROZEN_PLAN_AFTER_EARLY_SCRAP_PASS\")",1)
+if mode!="--yield-regression":
     fixture=fixture.replace(needle,hook+needle)
     fixture=fixture.replace("PCK_TRANSFER_NOT_EXECUTED: YES","PCK_TRANSFER_NOT_EXECUTED_BEFORE_SCRAP: YES")
-    fixture=fixture.replace("NATIVE_MO1_MO2_SCRAP_ROLLBACK_PASS","NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS")
+    fixture=fixture.replace("NATIVE_MO1_MO2_SCRAP_ROLLBACK_PASS",
+        "NATIVE_EARLY_MO1_SCRAP_OPERATOR_AND_PCK_PASS" if mode=="--early-scrap"
+        else "NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS")
 else:
     regression='''    assert not supply.get("scrap_proofs") and not supply.get("pck_scrap_proofs")
     assert expected_waves=={("MO1",product.id):249,("MO2",product.id):252,
