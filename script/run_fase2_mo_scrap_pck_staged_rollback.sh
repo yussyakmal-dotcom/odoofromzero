@@ -10,7 +10,7 @@ BASE=9e6be36e8c699b6cdebf15d17e00dbfa22b2c3f4
 CANDIDATE=f856e0607daacdf9182333ad04d1448cdabae583
 ADDON=ya_sale_production_capacity
 MODE="${1:---scrap}"
-case "$MODE" in --scrap|--yield-regression|--operator-scrap) ;; *) echo "STOP_UNKNOWN_MODE: $MODE"; exit 2;; esac
+case "$MODE" in --scrap|--yield-regression|--operator-scrap|--mo2-first) ;; *) echo "STOP_UNKNOWN_MODE: $MODE"; exit 2;; esac
 sudo -v
 git merge-base --is-ancestor "$CANDIDATE" origin/main
 CONFIGURED="$(sudo "$PY" - "$CONF" <<'PY'
@@ -180,7 +180,7 @@ hook='''    # Candidate native guard must reject taking another MO's output, eve
 '''
 needle="    success=True\nfinally:"
 assert fixture.count(needle)==1
-if mode=="--operator-scrap":
+if mode in ("--operator-scrap","--mo2-first"):
     # The approved production guard requires PP2 finalized BEFORE any
     # MO1/MO2 native Produce. Prove that guard is preserved and then use
     # the existing native Scrap action with ordinary operator privileges.
@@ -227,11 +227,45 @@ if mode=="--operator-scrap":
         "        assert scrap.write_uid==operator\n        scrap=scrap.with_env(native.env)\n        move=remember(scrap.move_ids)",1)
     fixture=fixture.replace("    assert len(proof)==2",
         '    print("NATIVE_MO1_MO2_OPERATOR_SCRAP_PASS")\n    assert len(proof)==2',1)
+if mode=="--mo2-first":
+    # Owner clarification: PP1/PP2 are ordered planning stages; actual
+    # MO1 and MO2 completion is independent. Produce and scrap MO2 while
+    # MO1 is still unfinished, then finish MO1 and perform one-click PCK.
+    begin=fixture.index("    loss=env[")
+    loop=fixture.index("    for native in mos:",begin)
+    end=fixture.index('    print("NATIVE_MO1_MO2_OPERATOR_SCRAP_PASS")',loop)
+    setup=fixture[begin:loop]
+    scrap_body=fixture[loop:end]
+    assert scrap_body.startswith("    for native in mos:\n")
+    assert scrap_body.count("            continue\n")==1
+    scrap_helper=scrap_body.replace("    for native in mos:\n","    def scrap_one(native):\n",1).replace(
+        "            continue\n","            return\n",1)
+    fixture=fixture[:begin]+fixture[end:]
+    anchor="    for native in mos:\n"
+    assert fixture.count(anchor)==1
+    fixture=fixture.replace(anchor,setup+scrap_helper+
+        "    for native in mos.sorted(key=lambda m:(m.id==mo.id,m.product_id.id!=product.id,m.id)):\n",1)
+    anchor='        expected_waves[(wave,fg_pid)]=actual\n'
+    assert fixture.count(anchor)==1
+    fixture=fixture.replace(anchor,anchor+'''        scrap_one(native)
+        if wave=="MO2" and native.product_id==product:
+            assert mo.state not in ("done","cancel")
+            assert native.state=="done" and native.scrap_ids.filtered(lambda s:s.state=="done")
+            assert not batch.ya_fg_transfer_ids and not lines.mapped("ya_mo2_fg_picking_ids")
+            batch.invalidate_recordset()
+            assert batch.ya_fg_display_status=="waiting_mo",batch.ya_fg_display_status
+            reject(batch.action_ya_fg_move_to_packing,UserError,"Semua MO1/MO2 harus Done")
+            assert not batch.ya_fg_transfer_ids and not lines.mapped("ya_mo2_fg_picking_ids")
+            print("MO2_DONE_AND_SCRAP_WITH_MO1_UNFINISHED_PASS:",native.name,mo.name,mo.state)
+''',1)
+    # Original proof loop assertions compare sorted MO1/MO2, so no
+    # hardcoded chronological completion order is needed.
 if mode!="--yield-regression":
     fixture=fixture.replace(needle,hook+needle)
     fixture=fixture.replace("PCK_TRANSFER_NOT_EXECUTED: YES","PCK_TRANSFER_NOT_EXECUTED_BEFORE_SCRAP: YES")
     fixture=fixture.replace("NATIVE_MO1_MO2_SCRAP_ROLLBACK_PASS",
-        "NATIVE_MO_SCRAP_OPERATOR_AND_PCK_PASS" if mode=="--operator-scrap"
+        "NATIVE_MO2_FIRST_INDEPENDENT_PRODUCTION_SCRAP_PASS" if mode=="--mo2-first"
+        else "NATIVE_MO_SCRAP_OPERATOR_AND_PCK_PASS" if mode=="--operator-scrap"
         else "NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS")
 else:
     regression='''    assert not supply.get("scrap_proofs") and not supply.get("pck_scrap_proofs")
