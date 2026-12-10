@@ -50,7 +50,7 @@ def _assert_scrap_allowed(mo):
     # MO1 can finish BEFORE PP2 finalization. Its kitchen FG scrap must
     # remain possible in that interval. MO2 itself requires a PP2 release.
     mo1 = bool(mo.ya_packing_batch_line_id
-               and mo.ya_packing_batch_line_id.packing_batch_id == batch)
+               and mo.ya_packing_batch_line_id in batch.line_ids)
     mo2_lines = mo.env["ya.sale.mo2.release.line"].sudo().search([
         ("mo_id", "=", mo.id)])
     mo2 = bool(len(mo2_lines) == 1
