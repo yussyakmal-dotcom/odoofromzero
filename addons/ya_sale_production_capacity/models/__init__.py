@@ -21,6 +21,9 @@ from . import consolidation_timer_queue
 
 from . import mo1_material_integration
 
+from . import production_yield_native
+from . import production_fg_scrap
+
 from . import finished_packing_integration
 
 from . import final_packing_review
