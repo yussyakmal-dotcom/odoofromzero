@@ -43,6 +43,17 @@ class PackingBatchFinishedIntegration(models.Model):
         if picking.state!="done" or any(m.state!="done" for m in moves):
             raise UserError(_("Native Validate FG belum Done: %s") % str(response))
 
+    def _ya_fg_finished_mo_transfer_qty(self, mo, done_qty):
+        """MO1 keeps Done native quantity, less verified DONE kitchen scrap."""
+        if self.env.cr.dbname != DB or not self.ya_pp1_design_b_snapshot:
+            return super()._ya_fg_finished_mo_transfer_qty(mo, done_qty)
+        scrap = mo._ya_fg_done_kitchen_scrap_qty()
+        net = done_qty - scrap
+        if scrap > done_qty + 1e-7 or net <= 0 or abs(net - round(net)) > 1e-7:
+            raise UserError(_("MO1 finished output/scrap needs reconciliation: %s")
+                            % mo.name)
+        return int(round(net))
+
     def action_ya_fg_open_transfers(self):
         self.ensure_one()
         action=super().action_ya_fg_open_transfers()
@@ -104,8 +115,14 @@ class PackingBatchFinishedIntegration(models.Model):
                     actual=sum(m.product_uom._compute_quantity(m.quantity,product.uom_id,round=False)
                                for m in finished)
                     planned=mo.product_uom_id._compute_quantity(mo.product_qty,product.uom_id,round=False)
-                    if abs(actual-qty)>1e-7 or abs(planned-qty)>1e-7:
-                        raise UserError(_("Qty hasil produksi berbeda; rekonsiliasi: %s") % mo.name)
+                    scrap=mo._ya_fg_done_kitchen_scrap_qty()
+                    net=actual-scrap
+                    if (abs(planned-qty)>1e-7 or actual<=0
+                            or scrap>actual+1e-7 or net<=0
+                            or abs(actual-round(actual))>1e-7
+                            or abs(net-round(net))>1e-7):
+                        raise UserError(_("Bukti hasil/scrap native MO perlu rekonsiliasi: %s")
+                                        % mo.name)
             # Fase1 native generator remains one picking per kitchen.
             super().action_ya_fg_move_to_packing()
             # Retain tested independent MO2 native source links. Operator
