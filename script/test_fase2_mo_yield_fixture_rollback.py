@@ -245,10 +245,32 @@ try:
             m.write({"quantity":raw_plan[m.id],"picked":True})
         issues=native._get_consumption_issues()
         if issues:
-            print("NATIVE_CONSUMPTION_REVIEW_REQUIRED:",wave,native.name,issues)
-            raise RuntimeError("STOP_NATIVE_CONSUMPTION_REVIEW; no warning bypass")
+            print("NATIVE_CONSUMPTION_REVIEW_REQUIRED:",wave,native.name,
+                  "POLICY:",native.consumption,issues)
         response=native.with_context(skip_backorder=True,skip_redirection=True,
             mail_notify_force_send=False).button_mark_done()
+        if issues:
+            # Follow the actual Odoo 19 Consumption Warning dialog. In this
+            # rollback fixture the complete recipe input is intentional.
+            # Never set skip_consumption ourselves, never alter BoM policy,
+            # and never invoke the manager-only Force action for strict BoMs.
+            assert isinstance(response,dict) and response.get("res_model")=="mrp.consumption.warning", (
+                "STOP_EXPECTED_NATIVE_CONSUMPTION_WIZARD",response)
+            warning=remember(native.env["mrp.consumption.warning"].with_context(
+                response["context"]).create({}))
+            assert warning.mrp_production_ids.ids==[native.id]
+            assert warning.consumption=="warning" and native.consumption=="warning", (
+                "STOP_CONSUMPTION_NOT_ALLOWED_WITH_WARNING",warning.consumption)
+            expected_issues=sorted((mo.id,p.id,round(used,7),round(expected,7))
+                for mo,p,used,expected in issues)
+            observed_issues=sorted((l.mrp_production_id.id,l.product_id.id,
+                round(l.product_consumed_qty_uom,7),round(l.product_expected_qty_uom,7))
+                for l in warning.mrp_consumption_warning_line_ids)
+            assert observed_issues==expected_issues,("STOP_CONSUMPTION_WARNING_MISMATCH",
+                expected_issues,observed_issues)
+            print("NATIVE_CONSUMPTION_WARNING_CONFIRMED_FOR_TEST:",wave,native.name,
+                  "LINES:",len(observed_issues))
+            response=warning.action_confirm()
         print("NATIVE_PRODUCE_RESULT:",wave,native.name,"FROZEN_PLAN:",planned,
               "TARGET:",target,"NATIVE_PLAN_AFTER:",native.product_qty,"STATE:",native.state,
               "RESPONSE:",response)
