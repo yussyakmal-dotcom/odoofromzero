@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy only the four reviewed Fase2 MO1/MO2 yield Python files to DEV.
 # Usage: bash script/deploy_fase2_mo_yield_minimal_dev.sh --check|--apply
-# Git-source execution: git show origin/fix/fase2-mo-yield-minimal-20261211:script/deploy_fase2_mo_yield_minimal_dev.sh | bash -s -- --apply
+# Standard workflow: cd ~/odoofromzero && git pull --ff-only && bash script/deploy_fase2_mo_yield_minimal_dev.sh --apply
 # No database writes, no Odoo -u, no Fase1 addon edits. --apply restarts odoo19.
 set -Eeuo pipefail
 umask 077
@@ -18,8 +18,9 @@ HOST="$(hostname -s)"
 
 REPO="${YA_REPO:-$HOME/odoofromzero}"
 LIVE="/opt/odoo19/custom-addons/ya_sale_production_capacity/models"
-TARGET_REF="origin/fix/fase2-mo-yield-minimal-20261211"
-BASE_REF="origin/main"
+TARGET_REF="origin/main"
+# Fixed known-good source baseline before the four-file yield correction.
+BASE_REF="5ff20aefb17eb229073726c09b03615aa7cb1a53"
 PREFIX="addons/ya_sale_production_capacity/models"
 FILES=(
   finished_packing_integration.py
@@ -31,9 +32,9 @@ FILES=(
 [[ -d "$REPO" && -d "$LIVE" ]] || fail "Repo or existing deployed addon not found"
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null || fail "Invalid Git checkout"
 git -C "$REPO" rev-parse --verify "$TARGET_REF^{commit}" >/dev/null ||
-    fail "Missing PR branch locally. First git fetch origin fix/fase2-mo-yield-minimal-20261211"
+    fail "Missing origin/main locally. Run git pull --ff-only"
 git -C "$REPO" rev-parse --verify "$BASE_REF^{commit}" >/dev/null ||
-    fail "Missing origin/main baseline"
+    fail "Missing historical main baseline"
 REMOTE="$(git -C "$REPO" remote get-url origin)"
 [[ "$REMOTE" == *"yussyakmal-dotcom/odoofromzero"* ]] ||
     fail "Unexpected repository remote: $REMOTE"
@@ -68,8 +69,10 @@ trap cleanup EXIT
 mkdir -p "$STAGE/new" "$STAGE/base"
 echo "MODE: $MODE"
 echo "HOST: $HOST"
-echo "BRANCH_COMMIT: $(git -C "$REPO" rev-parse --short "$TARGET_REF")"
+echo "MAIN_COMMIT: $(git -C "$REPO" rev-parse --short "$TARGET_REF")"
 echo "BASE_COMMIT: $(git -C "$REPO" rev-parse --short "$BASE_REF")"
+git -C "$REPO" merge-base --is-ancestor "$BASE_REF" "$TARGET_REF" ||
+    fail "Unexpected main history; cannot prove deployment baseline"
 
 # Only four reviewed application files are eligible. Require current installed
 # versions to equal the GitHub main baseline (or already equal the PR target).
@@ -88,7 +91,7 @@ for file in "${FILES[@]}"; do
         echo "READY_TO_UPDATE: $file"
         needs_update=$((needs_update + 1))
     else
-        fail "$file differs from both GitHub main and PR. No files changed. Inspect live diff before deployment."
+        fail "$file differs from both historical main and current main. No files changed. Inspect live diff before deployment."
     fi
 done
 
@@ -103,7 +106,7 @@ if [[ "$MODE" == "--check" ]]; then
 fi
 
 if (( needs_update == 0 )); then
-    echo "ALREADY_INSTALLED: all four files equal PR target; no restart"
+    echo "ALREADY_INSTALLED: all four files equal current main; no restart"
     exit 0
 fi
 
@@ -133,7 +136,7 @@ done
 sudo systemctl restart odoo19 || fail "odoo19 restart failed"
 sudo systemctl is-active --quiet odoo19 || fail "odoo19 not active after restart"
 DEPLOY_OK=1
-echo "DEPLOY_PR3_DEV_PASS"
+echo "DEPLOY_MAIN_MO_YIELD_DEV_PASS"
 echo "ONLY_FOUR_FASE2_PYTHON_FILES_CHANGED: YES"
 echo "ODOO19_SERVICE_ACTIVE: YES"
 echo "DATABASE_WRITES: NONE"
