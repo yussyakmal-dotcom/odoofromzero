@@ -205,9 +205,13 @@ class YaMo2FinishedGoodsRelease(models.Model):
         ])
         physical = sum(exact.mapped("quantity"))
         reserved = sum(exact.mapped("reserved_quantity"))
+        # Native Odoo FG scrap consumes kitchen stock BEFORE handoff.
+        # The MO's immutable planned release is never silently rewritten.
+        kitchen_scrap = mo._ya_fg_done_kitchen_scrap_qty()
         try:
             handoff = plan_mo2_finished_goods_handoff(
-                self.qty_mo2, quantities, physical, reserved
+                self.qty_mo2, quantities, physical, reserved,
+                done_kitchen_finished_scrap_qty=kitchen_scrap,
             )
         except Mo2FinishedGoodsError as exc:
             raise UserError(_("MO2 FG source stock/output gate: %s") % exc) from exc
