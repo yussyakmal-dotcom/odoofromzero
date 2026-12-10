@@ -55,7 +55,10 @@ def read_final_packing_kitchen_supply(batch):
                 for m in moves),"Native MO finished moves incomplete")
         actual=whole(sum(m.product_uom._compute_quantity(m.quantity,product.uom_id,round=False)
                     for m in moves),mo.id)
-        require(actual==qty,"Native MO output discrepancy; reconcile")
+        # The frozen PP1/PP2 plan was checked above. Finished yield may
+        # differ in either direction; receipt must match native Done output.
+        # Stock availability/slot entitlement remains a separate hard gate.
+        require(actual>0,"Native MO Done without positive finished output")
         return actual
     def picking_qty(picking,wh):
         require(picking.state=="done" and picking.company_id==env.company
