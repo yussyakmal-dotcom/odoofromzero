@@ -29,10 +29,11 @@ for model_name, names in {
         "move_line_ids", "state", "location_id", "location_dest_id",
     ),
 }.items():
-    if model_name not in env:
+    try:
+        model = env[model_name]
+    except KeyError:
         print("MODEL_MISSING:", model_name)
         continue
-    model = env[model_name]
     print("MODEL:", model_name)
     for name in names:
         f = model._fields.get(name)
