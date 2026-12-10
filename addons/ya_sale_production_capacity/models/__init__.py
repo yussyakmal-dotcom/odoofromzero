@@ -45,3 +45,5 @@ from . import mo_production_navigation
 from . import finished_packing_display
 
 from . import delivery_navigation
+
+from . import mo_scrap_guard

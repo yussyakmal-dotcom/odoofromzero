@@ -9,7 +9,7 @@ from .mo_scrap_reconciliation_rules import (
 )
 
 
-def read_mo_scrap_proof(mo, frozen_plan, handoff=None):
+def read_mo_scrap_proof(mo, frozen_plan, handoff=None, pending_scrap_id=None):
     """Read native kitchen FG scrap with exact provenance, no stock writes.
 
     For an existing completed handoff, kitchen scrap must predate receipt.
@@ -55,6 +55,9 @@ def read_mo_scrap_proof(mo, frozen_plan, handoff=None):
     require(set(linked_moves.ids)==set(scraps.filtered(lambda s:s.state=="done").move_ids.ids),
             "Unreconciled native FG scrap links")
     for scrap in scraps:
+        # Posting preflight may ignore only the exact current empty Draft.
+        if (pending_scrap_id==scrap.id and scrap.state=="draft" and not scrap.move_ids):
+            continue
         require(scrap.state=="done","Pending FG scrap: complete or discard Draft before handoff")
         require(scrap.company_id==company and scrap.date_done and not scrap.should_replenish
                 and not scrap.lot_id and not scrap.owner_id and not scrap.package_id
