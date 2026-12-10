@@ -5,6 +5,7 @@ in its exact kitchen location may be scrapped. The native stock.scrap action
 posts the move to an inventory loss location. Operators provide quantity and
 reason once; MO/product/source are derived and never user-chosen.
 """
+from math import isfinite
 from markupsafe import escape
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
@@ -55,8 +56,16 @@ def _assert_scrap_allowed(mo):
             or batch.allocation_ids):
         raise UserError(_(
             "FG scrap dapur harus selesai sebelum transfer ke Packing / Post Produksi."))
+    excluded = {
+        code.strip() for code in (
+            mo.env["ir.config_parameter"].sudo().get_param(
+                "ya_finished_packing_transfer.exclude_sku_codes", "11076"
+            ) or ""
+        ).split(",") if code.strip()
+    }
     if (mo.company_id != mo.env.company or mo.location_dest_id.usage != "internal"
             or mo.location_dest_id != mo.picking_type_id.warehouse_id.lot_stock_id
+            or mo.product_id.default_code in excluded
             or mo.product_id.tracking != "none"
             or not mo.product_id.is_storable):
         raise UserError(_("MO FG product/company/kitchen location unsupported."))
@@ -115,7 +124,7 @@ class YaProductionFgScrapWizard(models.TransientModel):
             qty = self.scrap_qty
             if not self.reason or not self.reason.strip():
                 raise UserError(_("Alasan kerusakan wajib diisi."))
-            if qty <= 0 or abs(qty - round(qty)) > 1e-7:
+            if not isfinite(qty) or qty <= 0 or abs(qty - round(qty)) > 1e-7:
                 raise UserError(_("Qty scrap harus bilangan bulat positif."))
             qty = int(round(qty))
             finished = mo.move_finished_ids.filtered(
