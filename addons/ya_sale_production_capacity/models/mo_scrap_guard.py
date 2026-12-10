@@ -78,26 +78,43 @@ class DesignBFinishedScrap(models.Model):
                 mo=scrap.production_id
                 product=scrap.product_id
                 finals=self.env["ya.sale.mo2.finalization"].sudo().search([("batch_id","=",batch.id)])
-                if (len(finals)!=1 or not finals.ya_pp2_design_b_snapshot
+                if (len(finals)>1 or (finals and not finals.ya_pp2_design_b_snapshot)
                         or batch.state!="production_ok" or mo.state!="done"
                         or scrap.state!="draft" or scrap.move_ids
                         or batch.ya_fg_transfer_ids or finals.line_ids.ya_mo2_fg_picking_ids
                         or batch.ya_store_delivery_ids or batch.ya_package_assembly_mo_ids
                         or batch.allocation_ids):
                     raise UserError(_("FG Scrap dapur hanya setelah MO Done dan sebelum transfer Packing."))
-                pp2=finals._ya_pp2_frozen_facts()
-                rows=[r for r in pp2["sku_forecasts"] if r["product_id"]==product.id]
-                if len(rows)!=1:
-                    raise UserError(_("MO Scrap outside frozen forecast."))
-                fact=rows[0]
-                if mo.ya_packing_batch_line_id:
-                    if fact["mo1_id"]!=mo.id or mo.ya_packing_batch_line_id.batch_id!=batch:
+                # MO1 can be Done before PP2 exists. Its immutable PP1
+                # snapshot is already sufficient evidence of its plan/route.
+                # No extra production or change to the PP2 forecast.
+                mo_link=mo.sudo().ya_packing_batch_line_id
+                if mo_link:
+                    pp1=batch._ya_pp1_frozen_facts()
+                    rows=[r for r in pp1["sku_forecasts"] if r["product_id"]==product.id]
+                    if len(rows)!=1 or mo_link.batch_id!=batch or mo_link.mo_id!=mo:
                         raise UserError(_("MO1 Scrap linkage mismatch."))
-                    planned=fact["preexisting_mo1_qty"]
+                    fact=rows[0]
+                    planned=fact["forecast_mo1_qty"]
+                    if mo_link.qty_production!=planned or pp1["company_id"]!=mo.company_id.id:
+                        raise UserError(_("MO1 Scrap frozen plan mismatch."))
+                    if finals:
+                        pp2=finals._ya_pp2_frozen_facts()
+                        current=[r for r in pp2["sku_forecasts"] if r["product_id"]==product.id]
+                        if (len(current)!=1 or current[0]["mo1_id"]!=mo.id
+                                or current[0]["preexisting_mo1_qty"]!=planned
+                                or current[0]["bom_id"]!=fact["bom_id"]
+                                or current[0]["kitchen_route"]!=fact["kitchen_route"]):
+                            raise UserError(_("MO1 Scrap PP1/PP2 identity mismatch."))
                 else:
+                    if len(finals)!=1:
+                        raise UserError(_("MO2 Scrap requires finalized PP2."))
+                    pp2=finals._ya_pp2_frozen_facts()
+                    rows=[r for r in pp2["sku_forecasts"] if r["product_id"]==product.id]
                     line=finals.line_ids.filtered(lambda l:l.mo_id.id==mo.id)
-                    if len(line)!=1:
+                    if len(rows)!=1 or len(line)!=1 or line.product_id!=product:
                         raise UserError(_("MO2 Scrap linkage mismatch."))
+                    fact=rows[0]
                     planned=line.qty_mo2
                 company=mo.company_id
                 location=mo.location_dest_id
@@ -152,3 +169,38 @@ class DesignBFinishedScrap(models.Model):
                         or abs(sum(current.mapped("reserved_quantity"))-reserved)>1e-7):
                     raise UserError(_("Native Scrap changed unexpected physical/reserved quantity."))
             return True
+
+
+class DesignBManufacturingScrapAction(models.Model):
+    _inherit="mrp.production"
+
+    def button_scrap(self):
+        self.ensure_one()
+        action=super().button_scrap()
+        if self.env.cr.dbname!=DB or self.state!="done":
+            return action
+        self.check_access("read")
+        batch=design_b_batch(self,self.product_id)
+        if not batch:
+            return action
+        if not self.env.user.has_group("stock.group_stock_user"):
+            raise UserError(_("Inventory User required for native Scrap."))
+        finals=self.env["ya.sale.mo2.finalization"].sudo().search([("batch_id","=",batch.id)])
+        if (batch.ya_fg_transfer_ids or finals.line_ids.ya_mo2_fg_picking_ids
+                or batch.ya_store_delivery_ids or batch.ya_package_assembly_mo_ids
+                or batch.allocation_ids):
+            raise UserError(_("FG Scrap dapur hanya sebelum transfer Packing."))
+        if self.company_id!=self.env.company:
+            raise UserError(_("MO Scrap company mismatch."))
+        loss=self.env["stock.location"].sudo().search([
+            ("company_id","=",self.company_id.id),("usage","=","inventory"),("name","=","Scrap")])
+        if len(loss)!=1:
+            raise UserError(_("Exactly one dedicated Scrap location required."))
+        # Native server action mrp.action_production_order_scrap already
+        # invokes this method from the MO form. Preserve the native dialog.
+        action["context"]=dict(action["context"],
+            default_production_id=self.id,default_product_id=self.product_id.id,
+            product_ids=self.product_id.ids,default_product_uom_id=self.product_id.uom_id.id,
+            default_location_id=self.location_dest_id.id,default_scrap_location_id=loss.id,
+            default_should_replenish=False)
+        return action
