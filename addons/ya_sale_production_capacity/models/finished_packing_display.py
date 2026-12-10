@@ -66,7 +66,10 @@ class FinishedPackingDisplay(models.Model):
                     plan=mo.product_uom_id._compute_quantity(mo.product_qty,prod.uom_id,round=False)
                     finished=mo.move_finished_ids.filtered(lambda m:m.product_id==prod and m.state=="done")
                     actual=sum(m.product_uom._compute_quantity(m.quantity,prod.uom_id,round=False) for m in finished)
-                    if mo.state=="done" and (not finished or abs(actual-plan)>1e-7):
+                    # Output variance is not an error by itself. Preserve
+                    # transfer/receipt checks below; never infer inventory.
+                    if mo.state=="done" and (
+                            not finished or actual<=0 or abs(actual-round(actual))>1e-7):
                         matches=False
                     if wave=="MO1":
                         linked=picks.filtered(lambda p:p.ya_fg_batch_id==batch and p.ya_fg_kitchen_id==wh)
