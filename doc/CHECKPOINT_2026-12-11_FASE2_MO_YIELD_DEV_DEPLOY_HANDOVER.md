@@ -2,7 +2,7 @@
 **Tanggal:** 2026-12-11 WIB  
 **Proyek:** ODOO FROM ZERO / YA Bakery / Odoo 19 Community  
 **Repository resmi:** https://github.com/yussyakmal-dotcom/odoofromzero — **main**  
-**Status:** **SOURCE MINIMAL PASS; main sudah terbarui; DEVELOPMENT BELUM DEPLOY PASS; NATIVE E2E BELUM PASS.**  
+**Status:** **SOURCE/PURE PASS; DEVELOPMENT DEPLOY PASS; NATIVE PRODUCE MO1/MO2 → PCK ROLLBACK PASS. SCRAP BELUM IMPLEMENTASI.**  
 **Instruksi owner:** lanjut bekerja seperti biasa: baca dokumentasi + source GitHub, buat script di GitHub **main**, Feri hanya menjalankan di server; jangan memindahkan pekerjaan ke branch baru, jangan menumpuk patch, jangan meminta audit/tes ulang yang sudah PASS. Jangan mengganti kebijakan bisnis demi algoritma.
 
 ## 1. BIG PICTURE — JANGAN DIHILANGKAN
@@ -19,8 +19,8 @@ Masalah: validasi lama menolak Done finished actual jika tidak sama dengan plann
 3. `addons/ya_sale_production_capacity/models/final_packing_supply.py`: expected receipt berdasarkan actual Done, bukan planned; frozen native MO plan tetap diaudit.
 4. `addons/ya_sale_production_capacity/models/mo2_finished_goods_rules.py`: MO2 over-yield native boleh bila fisik/free dapur cukup; jangan memakai planned sebagai ceiling.
 
-Tidak ada perubahan kode addon Fase 1, tidak ada perubahan model/ACL/view/manifest, tidak perlu `-u` untuk patch Python ini. **Scrap native MO1/MO2 belum masuk main; dikerjakan terpisah setelah native yield transfer terbukti.**  
-Skenario yield-only: plan30 → Done29 → transfer29; plan30→Done30→transfer30; plan30→Done32→transfer32 (semua wajib stok dan reservasi valid). Ini skenario uji, bukan bukti sudah terjadi.
+Tidak ada perubahan kode addon Fase 1, tidak ada perubahan model/ACL/view/manifest, tidak perlu `-u` untuk patch Python ini. **Scrap native MO1/MO2 belum masuk main; native yield transfer kini terbukti, evaluasi scrap terpisah.**  
+Skenario yield-only: plan30 → Done29 → transfer29; plan30→Done30→transfer30; plan30→Done32→transfer32 (semua wajib stok dan reservasi valid). Ini skenario ilustratif; bukti native aktual pada bagian 4–5 memakai 250→249/252/250.
 
 ## 3. BUKTI TES SEJAUH INI
 Feri pernah menjalankan di worktree PR #3:
@@ -32,33 +32,41 @@ GitHub Actions compile/pure regression juga PASS (contoh run 48645680713 dan pem
 
 Script native rollback sudah tersedia pada `main`: `script/test_fase2_mo_yield_native_rollback.py`. Harus dijalankan dengan Odoo shell development **sesudah** kode aktif; script menolak DB di luar `erp-yussyakmal-mrp-test-RO_SO`, membutuhkan `YA_ROLLBACK_MO_YIELD_TEST=YES`, mencari batch dengan MO semua Done, PP2 finalized, belum transfer dan ada varians; uji transfer one-click native, PCK receipts, final supply, lalu ROLLBACK. Jika tidak ada tepat 1 batch eligible akan STOP (opsional set `YA_MO_YIELD_BATCH_ID`). Tidak mengarang data/menulis stok permanen.
 
-## 4. DEVELOPMENT DAN KEJADIAN TERAKHIR
-Server development yang digunakan Feri: `odoo19c`; user `feri`; repo `~/odoofromzero`; service `odoo19`; Odoo bin `/opt/odoo19/odoo/odoo-bin`; Python `/opt/odoo19/venv/bin/python3`; conf `/etc/odoo19.conf`; DB pengembangan fase 2 `erp-yussyakmal-mrp-test-RO_SO`.
+## 4. DEVELOPMENT — DEPLOY PASS
+Server development Feri: `odoo19c`; user `feri`; repo `~/odoofromzero`; service `odoo19`; Odoo bin `/opt/odoo19/odoo/odoo-bin`; Python `/opt/odoo19/venv/bin/python3`; conf `/etc/odoo19.conf`; DB `erp-yussyakmal-mrp-test-RO_SO`. UAT `erp-19632` berbeda server, bukan target pekerjaan ini.
 
-Feri menjalankan:
-```bash
-cd ~/odoofromzero && git pull --ff-only && bash script/deploy_fase2_mo_yield_minimal_dev.sh --apply
+Deployment awal STOP karena cek path dengan hak akses Feri. Perbaikan deploy script `214ace3`, `a3252fc`, `8124fb3` membaca configured addons_path dan melakukan preflight berhak akses tepat, tanpa mengubah aplikasi. Feri sudah menjalankan `bash script/deploy_fase2_mo_yield_minimal_dev.sh --apply` pada main `8124fb3`, menemukan `/opt/odoo19/custom-addons/ya_sale_production_capacity/models`, memverifikasi empat file cocok baseline `5ff20ae`, compile PASS, backup `/home/feri/backup-fase2-mo-yield-pr3.snQeI0gt`, mengganti hanya empat file, restart service aktif.
 ```
-`git pull --ff-only` **BERHASIL**, hingga main `f639034`, tetapi script deployment versi awal berhenti:
+DEPLOY_MAIN_MO_YIELD_DEV_PASS
+ONLY_FOUR_FASE2_PYTHON_FILES_CHANGED: YES
+ODOO19_SERVICE_ACTIVE: YES
+DATABASE_WRITES: NONE
+ADDON_UPGRADE: NONE
 ```
-STOP: Repo or existing deployed addon not found
-```
-Sebab script lama **mengasumsikan** `/opt/odoo19/custom-addons/ya_sale_production_capacity/models` ada. **Belum ada file live yang diganti, belum restart dari percobaan itu, tidak ada deployment PASS.**
 
-Perbaikan deploy script sudah langsung committed ke GitHub **main**, commit `214ace31996d14a604b05120a0b2be1bae6a7640`:
-- `script/deploy_fase2_mo_yield_minimal_dev.sh` sekarang baca `addons_path` dari `/etc/odoo19.conf` (menggunakan Python Odoo dan sudo), mencari **tepat satu** addon `ya_sale_production_capacity` yang aktif pada configured path; jika 0/lebih dari 1 → STOP.
-- Bandingkan hanya empat source file terhadap historical pre-fix baseline `5ff20aefb17eb229073726c09b03615aa7cb1a53` / `origin/main`, fail-closed terhadap local modifications, backup sebelum copy, restart `odoo19` bila --apply sukses, no DB writes/no module upgrade. Restart service bisa memengaruhi database lain yang dilayani service yang sama, ikuti praktik operasional biasa.
-- Script hasil revisi **BELUM mendapat output Feri**. Jangan mengasumsikan sukses.
-
-## 5. LANGKAH TUNGGAL BERIKUTNYA — JANGAN MENGULANG TES LAMA
-**Tunggu/terima output Feri** untuk perintah yang sudah diberikan, jangan beri perintah berbeda tanpa alasan:
-```bash
-cd ~/odoofromzero && git pull --ff-only && bash script/deploy_fase2_mo_yield_minimal_dev.sh --apply
+## 5. NATIVE PRODUCE & ONE-CLICK PCK — PASS
+Script pemilihan batch existing (diagnostik `925d1ec`) STOP dengan 5 batch: 60 dan 61 sudah punya transfer/DO; 1,2,3 tanpa Design B snapshot. Tidak ada transaksi native dari script tersebut. Jangan mengubah histori agar eligible.
+Fixture baru `script/test_fase2_mo_yield_fixture_rollback.py` di main (`b50e4e2`, `9bcb8ae`, `adc1506`), memakai Planning/RO/SO sementara, Simulasi Dampak sebelum Confirm SO, PP1/MR1 full, PP2/MR2 shortage, native Produce dan one-click PCK. Clock closing fixture sementara disimulasikan; bahan asli dari stock native, tidak menulis quant fiktif; peringatan konsumsi hanya dikonfirmasi via wizard resmi Odoo untuk BoM policy warning (bukan strict), tidak mengubah kebijakan. Pilihan pengujian: satu resep dikonsumsi sesuai rencana, hasil fisik berbeda; tidak mengubah Qty planned. Tidak ada commit data fixture.
+Output Feri pada main `adc1506`:
 ```
-Target `DEPLOY_MAIN_MO_YIELD_DEV_PASS`. Jika `MATCHING_ACTIVE_ADDON_COUNT: 0` atau STOP lain, gunakan output `CONFIGURED_ADDONS_PATHS` dan `ACTIVE_ADDON_MODELS_PATH` untuk diagnosis **satu masalah itu saja**, jangan menebak path/membuat lokasi addon baru, jangan menulis banyak patch.
-Jika DEPLOY PASS, jalankan skrip **yang sudah ada di GitHub main**, bukan kode Python panjang di chat; tes native rollback menggunakan Odoo shell terikat DB yang sudah ditentukan. Nilai hasil sesuai keluaran faktual, perbaiki satu akar masalah bila tes gagal. Jangan klaim native PASS sebelum benar-benar keluar `NATIVE_MO1_MO2_FG_VARIANCE_ROLLBACK_PASS`.
+FIXTURE_SLOT: 2026-12-29 S1 POLICY: Default Cutoff
+FIXTURE_SO_IMPACT_AND_CONFIRM_PASS: 10042 1
+MR_ISSUED: mr1 full PICKINGS: [266]
+FIXTURE_SO_IMPACT_AND_CONFIRM_PASS: 10042 250
+FIXTURE_SO_IMPACT_AND_CONFIRM_PASS: 10039 1
+MR_ISSUED: mr2 shortage PICKINGS: [267]
+NATIVE_MO_VARIANCE: MO1 ASN/MO/00096 PLAN: 250.0 DONE: 249.0
+NATIVE_MO_VARIANCE: MO2 ASN/MO/00098 PLAN: 250.0 DONE: 252.0
+NATIVE_MO_VARIANCE: MO2 ASN/MO/00097 PLAN: 250.0 DONE: 250.0
+NATIVE_YIELD_RECEIPT_PROOFS: [{'wave': 'MO1', 'picking_id': 268, 'product_id': 2123, 'qty': 249}, {'wave': 'MO2', 'picking_id': 269, 'product_id': 2123, 'qty': 252}, {'wave': 'MO2', 'picking_id': 270, 'product_id': 2116, 'qty': 250}]
+EXPLICIT_ROLLBACK_EXECUTED
+FIXTURE_AND_STOCK_ROLLBACK_VERIFIED
+NATIVE_MO1_MO2_FG_VARIANCE_ROLLBACK_PASS
+DB_MUTATIONS: ROLLED_BACK
+```
+Ketiga MO Done, planned tetap 250 masing-masing; actual total 751 vs planned 750; receipts per wave/SKU benar, physical delta kitchen/PCK benar, repeat one-click tidak membuat duplikasi, snapshot PP1/PP2 tetap, tidak ada premature allocation/DO, stok dan reservasi kembali baseline, fixture records yang diperiksa hilang. Nomor dokumen dapat maju karena sequence; ID di atas adalah bukti transaksi sementara, bukan dokumen aktif. Ini native ORM QA di DEV, bukan GUI UAT, bukan sertifikasi Post Produksi/DO/Receipt untuk skenario varians baru. Tidak mengubah Fase1.
 
-Setelah native yield PASS: barulah evaluasi fitur Scrap native sebagai pekerjaan terpisah, tanpa menggabung dua perubahan sebelum satu PASS.
+**NEXT:** yield selesai pada scope DEV native rollback. Jangan deploy/test ulang yang PASS. Evaluasi Scrap native MO1/MO2 secara terpisah berdasarkan checkpoint 9 Desember dan source Odoo aktif; jangan pakai PR#2 yang ditutup, jangan mengubah empat file yield tanpa bukti masalah baru. Belum ada deploy UAT/production atau implementasi scrap. Jaga prioritas dan alur Post Produksi/DO/receipt. Jangan melakukan perubahan scrap sebelum desain existing dan scope diverifikasi.
 
 ## 6. REFERENSI WAJIB DIBACA BERURUTAN
 - `doc/HANDOVER_ODOO_FROM_ZERO_2026-11-23_RO_TO_STORE_PASS.md` — Fase 1 dan kelanjutan DO/Store Receipt.
@@ -66,6 +74,6 @@ Setelah native yield PASS: barulah evaluasi fitur Scrap native sebagai pekerjaan
 - `doc/CHECKPOINT_2026-11-25_FASE2_TIGA_KONSOLIDASI_SO_FIRST_FREEZE.md` — frozen policy.
 - `doc/CHECKPOINT_2026-11-25_FASE2_RO_SO_CLONE.md` — checkpoint kumulatif.
 - `doc/CHECKPOINT_2026-12-09_FASE2_YIELD_VARIANCE_SCRAP_FG_PACKING.md` — keputusan lengkap yield/scrap dan kasus native 30→29 historis.
-- `script/deploy_fase2_mo_yield_minimal_dev.sh` dan `script/test_fase2_mo_yield_native_rollback.py` — single source of truth untuk eksekusi berikutnya.
+- `script/deploy_fase2_mo_yield_minimal_dev.sh`, `script/test_fase2_mo_yield_native_rollback.py`, dan `script/test_fase2_mo_yield_fixture_rollback.py` — bukti dan source untuk deployment/testing yang sudah selesai.
 
 **Aturan interaksi:** pengguna ingin hasil konkret dan instruksi sangat singkat. Developer menyiapkan/mengubah file script di GitHub `main`; Feri cukup `git pull` dan menjalankan satu perintah script; minta output untuk tahap yang memang belum terbukti, tidak terus-menerus bercerita/ulang audit. Jangan pertanyakan info lingkungan yang sudah terdokumentasi.
