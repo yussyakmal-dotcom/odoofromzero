@@ -90,10 +90,16 @@ def quote(qty,product=product):
         "ya_delivery_date":day,"ya_slot":slot,
         "order_line":[(0,0,{"product_id":product.id,"name":product.display_name,
             "product_uom_qty":qty,"product_uom_id":product.uom_id.id,"price_unit":product.lst_price})]})
-    env["ya.sale.capacity.confirm.wizard"].with_context(
+    # Use the current Sales Admin contract: native impact review before Confirm.
+    remember(order)
+    wizard=remember(env["ya.sale.capacity.confirm.wizard"].with_context(
         tracking_disable=True,mail_notify_force_send=False).create({
-        "order_id":order.id,"delivery_date":day,"slot":slot}).action_check_and_confirm()
+        "order_id":order.id,"delivery_date":day,"slot":slot}))
+    wizard.action_review_impact()
+    assert wizard.impact_digest, "STOP_MISSING_SO_IMPACT_DIGEST"
+    wizard.action_check_and_confirm()
     assert order.state in ("sale","done") and not order.picking_ids
+    print("FIXTURE_SO_IMPACT_AND_CONFIRM_PASS:",product.default_code,qty)
     return order
 Picking=env["stock.picking"]
 Quant=env["stock.quant"].sudo()
