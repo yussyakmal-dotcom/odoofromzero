@@ -66,8 +66,18 @@ class FinishedPackingDisplay(models.Model):
                     plan=mo.product_uom_id._compute_quantity(mo.product_qty,prod.uom_id,round=False)
                     finished=mo.move_finished_ids.filtered(lambda m:m.product_id==prod and m.state=="done")
                     actual=sum(m.product_uom._compute_quantity(m.quantity,prod.uom_id,round=False) for m in finished)
-                    if mo.state=="done" and (not finished or abs(actual-plan)>1e-7):
-                        matches=False
+                    scrap=0
+                    if mo.state=="done":
+                        try:
+                            scrap=mo._ya_fg_done_kitchen_scrap_qty()
+                        except UserError:
+                            matches=False
+                        net=actual-scrap
+                        if (not finished or scrap>actual+1e-7 or net<=0
+                                or abs(net-round(net))>1e-7):
+                            matches=False
+                    else:
+                        net=0
                     if wave=="MO1":
                         linked=picks.filtered(lambda p:p.ya_fg_batch_id==batch and p.ya_fg_kitchen_id==wh)
                     else:
@@ -75,13 +85,15 @@ class FinishedPackingDisplay(models.Model):
                     received=sum(m.product_uom._compute_quantity(m.quantity,prod.uom_id,round=False)
                         for m in linked.move_ids.filtered(lambda m:m.state=="done" and m.product_id==prod))
                     transfer_status=", ".join("%s (%s)"%(p.name,p.state) for p in linked) or _("Belum transfer")
-                    if picks and (len(linked)!=1 or linked.state!="done" or abs(received-actual)>1e-7):
+                    if picks and (len(linked)!=1 or linked.state!="done" or abs(received-net)>1e-7):
                         matches=False
                     rows.append((wh.display_name,prod.display_name,wave,mo.name,_qty(plan),_qty(actual),
-                        prod.uom_id.name,dict(mo._fields["state"]._description_selection(mo.env)).get(mo.state,mo.state),
+                        _qty(scrap),_qty(net),prod.uom_id.name,
+                        dict(mo._fields["state"]._description_selection(mo.env)).get(mo.state,mo.state),
                         transfer_status,_qty(received)))
             batch.ya_fg_detail_html=_table(("Dapur","SKU / Produk","Tahap","MO","Qty MO",
-                "Hasil Aktual","Satuan","Status MO","Transfer ke Packing","Qty Terkirim"),rows)
+                "Hasil Aktual","Scrap Dapur","Layak Transfer","Satuan",
+                "Status MO","Transfer ke Packing","Qty Terkirim"),rows)
             if picks:
                 batch.ya_fg_display_status=("transferred" if pp2 and complete and matches
                     and len(picks)==expected_picks and all(p.state=="done" for p in picks) else "review")
