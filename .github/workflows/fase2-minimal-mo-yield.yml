@@ -1,0 +1,23 @@
+name: Fase2 Minimal MO Yield Gate
+on:
+  push:
+    branches:
+      - fix/fase2-mo-yield-minimal-20261211
+  pull_request:
+    paths:
+      - 'addons/ya_sale_production_capacity/models/finished_packing_*'
+      - 'addons/ya_sale_production_capacity/models/final_packing_supply.py'
+      - 'addons/ya_sale_production_capacity/models/mo2_finished_goods_rules.py'
+      - 'script/test_fase2_mo_yield_minimal_pure.py'
+      - '.github/workflows/fase2-minimal-mo-yield.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax and minimal regression (no database)
+        run: |
+          python3 -m compileall -q addons/ya_sale_production_capacity/models
+          python3 script/test_fase2_mo_yield_minimal_pure.py
