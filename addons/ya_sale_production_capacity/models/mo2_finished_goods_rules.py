@@ -44,8 +44,9 @@ def plan_mo2_finished_goods_handoff(
     reserved = _units(exact_kitchen_reserved, "Kitchen reserved stock")
     if done_qty == 0:
         raise Mo2FinishedGoodsError("MO2 has no actual Done finished output")
-    if done_qty > plan:
-        raise Mo2FinishedGoodsError("Actual MO2 output exceeds released Qty")
+    # The frozen release is a plan, not a physical-yield ceiling.
+    # Actual overproduction is allowed only when native Done finished moves
+    # and exact unreserved kitchen stock both prove the higher quantity.
     if reserved > physical:
         raise Mo2FinishedGoodsError("Kitchen reserved exceeds physical stock")
     if done_qty > physical:
