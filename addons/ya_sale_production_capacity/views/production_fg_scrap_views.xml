@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- One guarded native scrap workflow for both Design B MO1 and MO2. -->
+  <record id="view_ya_fg_production_scrap_wizard_form" model="ir.ui.view">
+    <field name="name">ya.production.fg.scrap.wizard.form</field>
+    <field name="model">ya.production.fg.scrap.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Scrap Produk Jadi" create="false" edit="true">
+        <group>
+          <field name="production_id" readonly="1"/>
+          <field name="product_id" readonly="1"/>
+          <field name="location_id" readonly="1"/>
+          <field name="scrap_qty" string="Qty Rusak"/>
+          <field name="reason" string="Alasan Kerusakan" placeholder="Contoh: pecah saat dikeluarkan dari cetakan"/>
+        </group>
+        <div class="alert alert-info" role="alert">
+          Hanya produk jadi yang sudah tercatat pada MO Done dan masih tersedia di dapur.
+          Scrap mengurangi stok melalui transaksi native Odoo dan dicatat ke MO.
+        </div>
+        <footer>
+          <button name="action_post_native_scrap" type="object"
+                  string="Catat Scrap" class="btn-primary"
+                  confirm="Catat barang rusak dan pindahkan stoknya ke lokasi Scrap?"/>
+          <button string="Batal" special="cancel" class="btn-secondary"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+
+  <record id="view_ya_fg_scrap_button_on_mo" model="ir.ui.view">
+    <field name="name">mrp.production.ya.capacity.fg.scrap.button</field>
+    <field name="model">mrp.production</field>
+    <field name="inherit_id" ref="mrp.mrp_production_form_view"/>
+    <field name="arch" type="xml">
+      <xpath expr="//form/header" position="inside">
+        <field name="ya_fg_can_scrap" invisible="1"/>
+        <button name="action_ya_fg_open_scrap_wizard" type="object"
+                string="Scrap Produk Jadi" groups="mrp.group_mrp_user,mrp.group_mrp_manager,stock.group_stock_manager"
+                invisible="not ya_fg_can_scrap"/>
+      </xpath>
+    </field>
+  </record>
+</odoo>
