@@ -1,6 +1,6 @@
 {
     'name': 'YA Sales Order - Production Capacity',
-    'version': '19.0.1.22.7',
+    'version': '19.0.1.23.0',
     'category': 'Manufacturing',
     'summary': 'Separate YA production SO entry from standard Odoo Sales Orders',
     'depends': ['sale_stock', 'ya_workflow_navigation', 'ya_package_store_ro'],
@@ -18,6 +18,7 @@
         'views/mr_stage_register_views.xml',
         'views/mo_production_navigation_views.xml',
         'views/finished_packing_display_views.xml',
+        'views/production_fg_scrap_views.xml',
         'views/final_packing_review_views.xml',
         'views/delivery_navigation_views.xml',
         'data/consolidation_timer_cron.xml',
