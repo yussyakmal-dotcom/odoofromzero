@@ -39,6 +39,8 @@ class DesignBFinishedScrap(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        if self.env.cr.dbname!=DB:
+            return super().create(vals_list)
         with self.env.cr.savepoint():
             scraps=super().create(vals_list)
             if self.env.cr.dbname==DB:
