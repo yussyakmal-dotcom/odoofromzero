@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Run the candidate Scrap/PCK code in a temporary addon copy, without
+# deploying it to live DEV or restarting/upgrading Odoo.
+set -Eeuo pipefail
+[[ "$(hostname -s)" == "odoo19c" ]] || { echo STOP_WRONG_DEV_HOST; exit 1; }
+cd "$(dirname "$0")/.."
+CONF=/etc/odoo19.conf
+PY=/opt/odoo19/venv/bin/python3
+BASE=9e6be36e8c699b6cdebf15d17e00dbfa22b2c3f4
+CANDIDATE=2449f0d2cac4a3b67b66d195d84cdd13633cd09a
+ADDON=ya_sale_production_capacity
+sudo -v
+git merge-base --is-ancestor "$CANDIDATE" origin/main
+CONFIGURED="$(sudo "$PY" - "$CONF" <<'PY'
+import configparser,sys
+cfg=configparser.RawConfigParser(strict=False)
+assert cfg.read(sys.argv[1])
+print(cfg.get("options","addons_path"))
+PY
+)"
+IFS=',' read -ra ROOTS <<< "$CONFIGURED"
+LIVE=""
+for root in "${ROOTS[@]}"; do
+    root="$(echo "$root" | xargs)"
+    if sudo test -f "$root/$ADDON/__manifest__.py"; then
+        [[ -z "$LIVE" ]] || { echo STOP_MULTIPLE_LIVE_ADDONS; exit 1; }
+        LIVE="$root/$ADDON"
+    fi
+done
+[[ "$LIVE" == "/opt/odoo19/custom-addons/$ADDON" ]] || { echo "STOP_UNEXPECTED_LIVE_ADDON: $LIVE"; exit 1; }
+STAGE="$(mktemp -d /tmp/ya-scrap-pck-qa.XXXXXXXX)"
+trap 'sudo rm -rf -- "$STAGE"' EXIT
+chmod 755 "$STAGE"
+sudo cp -a "$LIVE" "$STAGE/$ADDON"
+FILES=(__init__.py finished_packing_integration.py mo2_finished_goods_wave.py final_packing_supply.py finished_packing_display.py mo_scrap_reconciliation_rules.py mo_scrap_native_source.py mo_scrap_guard.py)
+for file in "${FILES[@]}"; do
+    rel="addons/$ADDON/models/$file"
+    git show "$CANDIDATE:$rel" > "$STAGE/candidate.py"
+    if sudo test -e "$LIVE/models/$file"; then
+        if git show "$BASE:$rel" > "$STAGE/base.py" 2>/dev/null; then
+            sudo cmp -s "$STAGE/base.py" "$LIVE/models/$file" || {
+                echo "STOP_LIVE_BASELINE_MISMATCH: $file"; exit 1; }
+        else
+            sudo cmp -s "$STAGE/candidate.py" "$LIVE/models/$file" || {
+                echo "STOP_UNEXPECTED_NEW_LIVE_FILE: $file"; exit 1; }
+        fi
+    elif [[ "$file" != mo_scrap_*.py ]]; then
+        echo "STOP_MISSING_LIVE_FILE: $file"; exit 1
+    fi
+    sudo install -m 0644 "$STAGE/candidate.py" "$STAGE/$ADDON/models/$file"
+done
+rm -f "$STAGE/candidate.py" "$STAGE/base.py"
+sudo find "$STAGE/$ADDON" -type d -name __pycache__ -prune -exec rm -rf {} +
+sudo "$PY" -c 'from pathlib import Path; import sys; [compile(p.read_bytes(),str(p),"exec") for p in Path(sys.argv[1]).rglob("*.py")]' "$STAGE/$ADDON"
+echo "STAGED_CANDIDATE_COMPILE_PASS: $CANDIDATE"
+echo "LIVE_ADDON_UNCHANGED: $LIVE"
+python3 - <<'PY' | sudo -u odoo19 env YA_ROLLBACK_MO_SCRAP_TEST=YES YA_SCRAP_STAGED_ADDON="$STAGE/$ADDON" PYTHONDONTWRITEBYTECODE=1 "$PY" /opt/odoo19/odoo/odoo-bin shell -c "$CONF" -d erp-yussyakmal-mrp-test-RO_SO --addons-path="$STAGE,$CONFIGURED" --no-http
+from pathlib import Path
+fixture=Path("script/test_fase2_mo_scrap_native_rollback.py").read_text()
+prelude='''import os, inspect
+from pathlib import Path
+from odoo.addons.ya_sale_production_capacity.models import mo_scrap_guard, mo_scrap_native_source, final_packing_supply
+stage=Path(os.environ["YA_SCRAP_STAGED_ADDON"]).resolve()
+for module in (mo_scrap_guard, mo_scrap_native_source, final_packing_supply):
+    assert Path(module.__file__).resolve().is_relative_to(stage), ("STOP_LIVE_MODULE_LOADED",module.__file__)
+for model,method in (("ya.packing.batch","action_ya_fg_move_to_packing"),
+                     ("ya.packing.batch","_compute_ya_fg_display"),
+                     ("ya.sale.mo2.release.line","_ya_create_mo2_fg_transfer"),
+                     ("stock.scrap","do_scrap")):
+    path=Path(inspect.getsourcefile(getattr(type(env[model]),method))).resolve()
+    assert path.is_relative_to(stage),("STOP_LIVE_METHOD_LOADED",model,method,str(path))
+    print("STAGED_RUNTIME_METHOD:",model,method,path)
+'''
+hook='''    # Candidate native guard must reject taking another MO's output, even
+    # when the exact shared kitchen still has spare physical stock.
+    def draft_fg(native,qty):
+        return remember(native.env["stock.scrap"].create({
+            "production_id":native.id,"company_id":company.id,
+            "product_id":native.product_id.id,"product_uom_id":native.product_id.uom_id.id,
+            "scrap_qty":qty,"location_id":native.location_dest_id.id,
+            "scrap_location_id":loss.id,"should_replenish":False,
+            "scrap_reason_tag_ids":[(6,0,tag.ids)]}))
+    too_much=draft_fg(mo,250)
+    reject(too_much.do_scrap,UserError,"exceeds remaining MO")
+    too_much.unlink()
+    posted=mo.scrap_ids.filtered(lambda s:s.state=="done")
+    assert len(posted)==1
+    reject(lambda:posted.write({"scrap_qty":2}),UserError,"immutable")
+    print("SCRAP_MO_ENTITLEMENT_AND_IMMUTABLE_PROOF_PASS")
+    # Use a native temporary reservation, never a quant edit.
+    free0=exact_stock(product.id,kitchen.lot_stock_id)
+    free=free0[0]-free0[1]
+    assert free>=497
+    hold=remember(batch.env["stock.picking"].create({
+        "company_id":company.id,"picking_type_id":kitchen.int_type_id.id,
+        "location_id":kitchen.lot_stock_id.id,"location_dest_id":pck.lot_stock_id.id,
+        "origin":"QA SCRAP RESERVED STOCK ROLLBACK"}))
+    holdmove=remember(batch.env["stock.move"].create({
+        "picking_id":hold.id,"company_id":company.id,"product_id":product.id,
+        "product_uom":product.uom_id.id,"product_uom_qty":free,
+        "location_id":kitchen.lot_stock_id.id,"location_dest_id":pck.lot_stock_id.id}))
+    hold.action_confirm()
+    hold.action_assign()
+    assert hold.state=="assigned" and abs(holdmove.quantity-free)<1e-7
+    assert exact_stock(product.id,kitchen.lot_stock_id)[0]-exact_stock(product.id,kitchen.lot_stock_id)[1]<1e-7
+    pending=draft_fg(mo,1)
+    reject(pending.do_scrap,UserError,"Stok bebas dapur")
+    pending.unlink()
+    hold.action_cancel()
+    assert exact_stock(product.id,kitchen.lot_stock_id)==free0
+    print("SCRAP_RESERVED_STOCK_GUARD_PASS")
+    batch.invalidate_recordset()
+    assert batch.ya_fg_display_status=="ready",batch.ya_fg_display_status
+    assert "Scrap Dapur" in batch.ya_fg_detail_html and "Qty Netto" in batch.ya_fg_detail_html
+    wanted={product.id:497,second_product.id:250}
+    before_fg={pid:(physical(pid,kitchen.lot_stock_id),physical(pid,pck.lot_stock_id)) for pid in wanted}
+    batch.action_ya_fg_move_to_packing()
+    fg1=remember(batch.ya_fg_transfer_ids)
+    fg2=remember(lines.mapped("ya_mo2_fg_picking_ids"))
+    fg=fg1|fg2
+    remember(fg.mapped("move_ids"))
+    assert len(fg1)==1 and len(fg2)==2
+    assert all(p.state=="done" and p.location_id==kitchen.lot_stock_id and
+               p.location_dest_id==pck.lot_stock_id for p in fg)
+    supply=read_final_packing_kitchen_supply(batch)
+    expected={("MO1",product.id):249,("MO2",product.id):248,("MO2",second_product.id):250}
+    assert {(r["wave"],r["product_id"]):r["qty"] for r in supply["receipt_proofs"]}==expected
+    assert {r["product_id"]:r["mo1_mo2_received_qty"] for r in supply["rows"]}==wanted
+    assert len(supply["scrap_proofs"])==2
+    for pid,qty in wanted.items():
+        assert abs(physical(pid,kitchen.lot_stock_id)-before_fg[pid][0]+qty)<1e-7
+        assert abs(physical(pid,pck.lot_stock_id)-before_fg[pid][1]-qty)<1e-7
+    print("NATIVE_NET_PCK_RECEIPT_PROOFS:",supply["receipt_proofs"])
+    batch.invalidate_recordset()
+    assert batch.ya_fg_display_status=="transferred",batch.ya_fg_display_status
+    after_fg={pid:(physical(pid,kitchen.lot_stock_id),physical(pid,pck.lot_stock_id)) for pid in wanted}
+    batch.action_ya_fg_move_to_packing()
+    assert set((batch.ya_fg_transfer_ids|lines.mapped("ya_mo2_fg_picking_ids")).ids)==set(fg.ids)
+    assert after_fg=={pid:(physical(pid,kitchen.lot_stock_id),physical(pid,pck.lot_stock_id)) for pid in wanted}
+    late_scrap=draft_fg(mo,1)
+    reject(late_scrap.do_scrap,UserError,"sebelum transfer Packing")
+    late_scrap.unlink()
+    print("NO_DOUBLE_TRANSFER_AND_LATE_KITCHEN_SCRAP_GUARD_PASS")
+    # Native loss at PCK is a distinct transaction, not a rewrite of receipt.
+    pck0=exact_stock(product.id,pck.lot_stock_id)
+    assert pck0[0]-pck0[1]>=1
+    pck_scrap=remember(batch.env["stock.scrap"].create({
+        "picking_id":fg1.id,"product_id":product.id,"company_id":company.id,
+        "product_uom_id":product.uom_id.id,"scrap_qty":1,"location_id":pck.lot_stock_id.id,
+        "scrap_location_id":loss.id,"should_replenish":False,
+        "scrap_reason_tag_ids":[(6,0,tag.ids)]}))
+    pck_scrap.action_validate()
+    assert pck_scrap.state=="done" and not pck_scrap.production_id
+    remember(pck_scrap.move_ids)
+    new_supply=read_final_packing_kitchen_supply(batch)
+    assert new_supply["receipt_proofs"]==supply["receipt_proofs"]
+    assert new_supply["scrap_proofs"]==supply["scrap_proofs"]
+    row=next(r for r in new_supply["rows"] if r["product_id"]==product.id)
+    assert row["pck_physical"]==pck0[0]-1 and row["pck_reserved"]==pck0[1]
+    assert row["slot_supply_upper_bound"]==min(497,row["pck_free"])
+    print("PCK_SCRAP_RECEIPT_HISTORY_UNCHANGED_PASS:",row)
+    assert batch._ya_pp1_frozen_facts()==frozen and final._ya_pp2_frozen_facts()==pp2
+    assert not batch.ya_store_delivery_ids and not batch.ya_package_assembly_mo_ids and not batch.allocation_ids
+'''
+needle="    success=True\nfinally:"
+assert fixture.count(needle)==1
+fixture=fixture.replace(needle,hook+needle)
+fixture=fixture.replace("PCK_TRANSFER_NOT_EXECUTED: YES","PCK_TRANSFER_NOT_EXECUTED_BEFORE_SCRAP: YES")
+fixture=fixture.replace("NATIVE_MO1_MO2_SCRAP_ROLLBACK_PASS","NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS")
+compile(prelude+fixture,"staged_scrap_pck_fixture","exec")
+print(prelude+fixture)
+PY
+echo "NO_LIVE_DEPLOY_NO_RESTART_NO_UPGRADE"
