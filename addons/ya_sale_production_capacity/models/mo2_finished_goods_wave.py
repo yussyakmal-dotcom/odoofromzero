@@ -18,6 +18,9 @@ from .mo2_finished_goods_rules import (
     Mo2FinishedGoodsError, plan_mo2_finished_goods_handoff,
 )
 
+from .mo_scrap_native_source import read_mo_scrap_proof, read_kitchen_scrap_entitlement
+from .pp1_native_sources import PP1SourceError
+
 CLONE_DB = "erp-yussyakmal-mrp-test-RO_SO"
 
 
@@ -206,11 +209,16 @@ class YaMo2FinishedGoodsRelease(models.Model):
         physical = sum(exact.mapped("quantity"))
         reserved = sum(exact.mapped("reserved_quantity"))
         try:
-            handoff = plan_mo2_finished_goods_handoff(
-                self.qty_mo2, quantities, physical, reserved
-            )
-        except Mo2FinishedGoodsError as exc:
+            proof=read_mo_scrap_proof(mo,self.qty_mo2)
+            if proof["scrapped"]:
+                handoff=read_kitchen_scrap_entitlement([proof],self.env)
+            else:
+                handoff=plan_mo2_finished_goods_handoff(
+                    self.qty_mo2,quantities,physical,reserved)
+        except (Mo2FinishedGoodsError,PP1SourceError) as exc:
             raise UserError(_("MO2 FG source stock/output gate: %s") % exc) from exc
+        if not handoff["transfer_qty"]:
+            return self.env["stock.picking"]
 
         Picking = self.env["stock.picking"].with_company(company)
         Move = self.env["stock.move"].with_company(company)
@@ -229,7 +237,7 @@ class YaMo2FinishedGoodsRelease(models.Model):
         if "note" in Picking._fields:
             vals["note"] = (
                 "YA MO2 FG only: %s | %s %s | %s → PCK. "
-                "Actual Qty %s from DONE MO2 finished stock moves. "
+                "Net Qty %s from DONE MO2 output less native kitchen Scrap. "
                 "NOT MO1 and NOT planned production Qty. "
                 "Picking is NOT VALIDATED; no stock has moved. "
                 "Operator validation remains a separate QA gate."

@@ -4,12 +4,14 @@ Reuse the Fase1 one-click MO1 generator and existing native MO2 FG helper.
 Keep their respective relational identities. PP2 must be finalized first
 under the already tested source contract; all eligible MOs must be Done.
 """
+from collections import defaultdict
 from odoo import models, _
 from odoo.exceptions import UserError
 from odoo.tools import float_compare
 from odoo.addons.ya_store_ro.models.packing_lock import lock_ro_slot
 from .pp1_native_sources import DB, PP1SourceError
 from .final_packing_supply import read_final_packing_kitchen_supply
+from .mo_scrap_native_source import read_mo_scrap_proof, read_kitchen_scrap_entitlement
 
 
 class PackingBatchFinishedIntegration(models.Model):
@@ -52,6 +54,48 @@ class PackingBatchFinishedIntegration(models.Model):
             action["domain"]=[("id","in",ids)]
         return action
 
+    def _ya_fg_create_net_mo1_pickings(self, rows):
+        """Design B only: native per-kitchen identity, net quantities.
+        Called within the locked and preflighted one-click transaction.
+        Fase1 retains its original generator unchanged.
+        """
+        self.ensure_one()
+        if self.env.cr.dbname!=DB or not self.ya_pp1_design_b_snapshot:
+            raise UserError(_("Net FG is Design B only."))
+        groups=defaultdict(dict)
+        company=self.env.company
+        pck=self.env["stock.warehouse"].sudo().search([
+            ("code","=","PCK"),("company_id","=",company.id)])
+        if len(pck)!=1 or pck.lot_stock_id.usage!="internal":
+            raise UserError(_("Invalid PCK."))
+        for row in rows:
+            if row["net_entitlement"]:
+                if row["product_id"] in groups[row["kitchen_id"]]:
+                    raise UserError(_("Duplicate MO1 product."))
+                groups[row["kitchen_id"]][row["product_id"]]=row["net_entitlement"]
+        for wh_id, quantities in sorted(groups.items()):
+            wh=self.env["stock.warehouse"].browse(wh_id)
+            operation=wh.int_type_id
+            if (wh.company_id!=company or wh==pck or not operation
+                    or operation.code!="internal" or operation.company_id!=company
+                    or operation.warehouse_id!=wh or wh.lot_stock_id.usage!="internal"):
+                raise UserError(_("Invalid MO1 native internal operation."))
+            origin="YA-FG-%s-%s"%(self.id,wh.code)
+            if self.env["stock.picking"].sudo().search_count([("origin","=",origin)]):
+                raise UserError(_("Unlinked/duplicate MO1 FG origin."))
+            picking=self.env["stock.picking"].with_company(company).create({
+                "ya_fg_batch_id":self.id,"ya_fg_kitchen_id":wh.id,
+                "picking_type_id":operation.id,"company_id":company.id,
+                "location_id":wh.lot_stock_id.id,"location_dest_id":pck.lot_stock_id.id,
+                "origin":origin})
+            products=self.env["product.product"].browse(sorted(quantities))
+            moves=self.env["stock.move"].with_company(company).create([
+                dict(picking_id=picking.id,product_id=p.id,product_uom=p.uom_id.id,
+                    product_uom_qty=quantities[p.id],location_id=wh.lot_stock_id.id,
+                    location_dest_id=pck.lot_stock_id.id,company_id=company.id)
+                for p in products])
+            self._ya_fg_validate_native_picking(picking,moves)
+
     def action_ya_fg_move_to_packing(self):
         self.ensure_one()
         if self.env.cr.dbname!=DB:
@@ -85,6 +129,8 @@ class PackingBatchFinishedIntegration(models.Model):
                 "ya_finished_packing_transfer.exclude_sku_codes","11076") or "").split(",") if x.strip())
             # Check both waves before issuing anything; current Design B
             # final supply rejects discrepancies and WIP. Do not skip a MO.
+            proof_by_wave={"MO1":[],"MO2":[]}
+            by_kitchen_sku=defaultdict(list)
             for wave,lines in (("MO1",self.line_ids),("MO2",final.line_ids)):
                 for line in lines:
                     mo=line.mo_id
@@ -110,13 +156,29 @@ class PackingBatchFinishedIntegration(models.Model):
                     if (abs(planned-qty)>1e-7 or actual<=0
                             or abs(actual-round(actual))>1e-7):
                         raise UserError(_("Bukti hasil produksi native belum valid: %s") % mo.name)
-            # Fase1 native generator remains one picking per kitchen.
-            super().action_ya_fg_move_to_packing()
-            # Retain tested independent MO2 native source links. Operator
-            # does not click once per SKU; this is one atomic action.
+                    try:
+                        proof=read_mo_scrap_proof(mo,qty)
+                    except PP1SourceError as exc:
+                        raise UserError(str(exc)) from exc
+                    proof_by_wave[wave].append(proof)
+                    by_kitchen_sku[(proof["kitchen_id"],proof["product_id"])].append(proof)
+            try:
+                for rows in by_kitchen_sku.values():
+                    read_kitchen_scrap_entitlement(rows,self.env)
+            except PP1SourceError as exc:
+                raise UserError(str(exc)) from exc
+            if not any(r["net_entitlement"] for rows in proof_by_wave.values() for r in rows):
+                raise UserError(_("Seluruh hasil habis Scrap; penyelesaian batch tanpa transfer perlu keputusan terpisah."))
+            # Preserve the proven no-scrap MO1 path. Scrapped MO1 uses
+            # the Fase2 net generator with the same native identity.
+            if proof_by_wave["MO1"] and not any(r["scrapped"] for r in proof_by_wave["MO1"]):
+                super().action_ya_fg_move_to_packing()
+            else:
+                self._ya_fg_create_net_mo1_pickings(proof_by_wave["MO1"])
             for line in final.line_ids:
                 picking=line._ya_create_mo2_fg_transfer()
-                self._ya_fg_validate_native_picking(picking,picking.move_ids)
+                if picking:
+                    self._ya_fg_validate_native_picking(picking,picking.move_ids)
             try:
                 read_final_packing_kitchen_supply(self)
             except PP1SourceError as exc:

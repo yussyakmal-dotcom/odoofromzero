@@ -4,7 +4,9 @@ from zoneinfo import ZoneInfo
 from markupsafe import Markup
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
-from .pp1_native_sources import DB
+from .pp1_native_sources import DB, PP1SourceError
+from .mo_scrap_native_source import read_mo_scrap_proof, read_kitchen_scrap_entitlement
+from collections import defaultdict
 from .mr_stage_display import _table, _qty
 
 
@@ -58,7 +60,9 @@ class FinishedPackingDisplay(models.Model):
             rows=[]
             complete=bool(mos) and all(m.state=="done" for m in mos)
             matches=True
-            expected_picks=len(mo1.mapped("picking_type_id.warehouse_id"))+len(mo2)
+            positive_mo1_kitchens=set()
+            positive_mo2=0
+            net_rows=defaultdict(list)
             for wave,wave_mos in (("MO1",mo1),("MO2",mo2)):
                 for mo in wave_mos.sorted(key=lambda m:(m.picking_type_id.warehouse_id.id,m.product_id.id,m.id)):
                     prod=mo.product_id
@@ -78,13 +82,39 @@ class FinishedPackingDisplay(models.Model):
                     received=sum(m.product_uom._compute_quantity(m.quantity,prod.uom_id,round=False)
                         for m in linked.move_ids.filtered(lambda m:m.state=="done" and m.product_id==prod))
                     transfer_status=", ".join("%s (%s)"%(p.name,p.state) for p in linked) or _("Belum transfer")
-                    if picks and (len(linked)!=1 or linked.state!="done" or abs(received-actual)>1e-7):
-                        matches=False
+                    scrap=net=None
+                    if mo.state=="done":
+                        try:
+                            proof=read_mo_scrap_proof(mo,plan,linked)
+                            scrap=proof["scrapped"]
+                            net=proof["net_entitlement"]
+                            net_rows[(wh.id,prod.id)].append(proof)
+                            if net:
+                                if wave=="MO1":
+                                    positive_mo1_kitchens.add(wh.id)
+                                else:
+                                    positive_mo2+=1
+                            if picks and (abs(received-net)>1e-7 or
+                                    (net and (len(linked)!=1 or linked.state!="done"))):
+                                matches=False
+                        except PP1SourceError as exc:
+                            matches=False
+                            transfer_status += " | "+str(exc)
                     rows.append((wh.display_name,prod.display_name,wave,mo.name,_qty(plan),_qty(actual),
+                        "—" if scrap is None else _qty(scrap),"—" if net is None else _qty(net),
                         prod.uom_id.name,dict(mo._fields["state"]._description_selection(mo.env)).get(mo.state,mo.state),
                         transfer_status,_qty(received)))
             batch.ya_fg_detail_html=_table(("Dapur","SKU / Produk","Tahap","MO","Qty MO",
-                "Hasil Aktual","Satuan","Status MO","Transfer ke Packing","Qty Terkirim"),rows)
+                "Hasil Aktual","Scrap Dapur","Qty Netto","Satuan","Status MO","Transfer ke Packing","Qty Terkirim"),rows)
+            expected_picks=len(positive_mo1_kitchens)+positive_mo2
+            if complete and pp2 and not picks:
+                try:
+                    for group in net_rows.values():
+                        read_kitchen_scrap_entitlement(group,self.env)
+                    if not expected_picks:
+                        matches=False
+                except PP1SourceError:
+                    matches=False
             if picks:
                 batch.ya_fg_display_status=("transferred" if pp2 and complete and matches
                     and len(picks)==expected_picks and all(p.state=="done" for p in picks) else "review")
