@@ -9,6 +9,8 @@ PY=/opt/odoo19/venv/bin/python3
 BASE=9e6be36e8c699b6cdebf15d17e00dbfa22b2c3f4
 CANDIDATE=038287c6bb6810f3409928fff10b92a13ea63c7e
 ADDON=ya_sale_production_capacity
+MODE="${1:---scrap}"
+case "$MODE" in --scrap|--yield-regression) ;; *) echo "STOP_UNKNOWN_MODE: $MODE"; exit 2;; esac
 sudo -v
 git merge-base --is-ancestor "$CANDIDATE" origin/main
 CONFIGURED="$(sudo "$PY" - "$CONF" <<'PY'
@@ -54,9 +56,12 @@ sudo find "$STAGE/$ADDON" -type d -name __pycache__ -prune -exec rm -rf {} +
 sudo "$PY" -c 'from pathlib import Path; import sys; [compile(p.read_bytes(),str(p),"exec") for p in Path(sys.argv[1]).rglob("*.py")]' "$STAGE/$ADDON"
 echo "STAGED_CANDIDATE_COMPILE_PASS: $CANDIDATE"
 echo "LIVE_ADDON_UNCHANGED: $LIVE"
-python3 - <<'PY' | sudo -u odoo19 env YA_ROLLBACK_MO_SCRAP_TEST=YES YA_SCRAP_STAGED_ADDON="$STAGE/$ADDON" PYTHONDONTWRITEBYTECODE=1 "$PY" /opt/odoo19/odoo/odoo-bin shell -c "$CONF" -d erp-yussyakmal-mrp-test-RO_SO --addons-path="$STAGE,$CONFIGURED" --no-http
+YA_SCRAP_STAGED_TEST_MODE="$MODE" python3 - <<'PY' | sudo -u odoo19 env YA_ROLLBACK_MO_SCRAP_TEST=YES YA_ROLLBACK_MO_YIELD_TEST=YES YA_SCRAP_STAGED_ADDON="$STAGE/$ADDON" PYTHONDONTWRITEBYTECODE=1 "$PY" /opt/odoo19/odoo/odoo-bin shell -c "$CONF" -d erp-yussyakmal-mrp-test-RO_SO --addons-path="$STAGE,$CONFIGURED" --no-http
+import os
 from pathlib import Path
-fixture=Path("script/test_fase2_mo_scrap_native_rollback.py").read_text()
+mode=os.environ["YA_SCRAP_STAGED_TEST_MODE"]
+fixture=Path("script/test_fase2_mo_scrap_native_rollback.py" if mode=="--scrap"
+    else "script/test_fase2_mo_yield_fixture_rollback.py").read_text()
 prelude='''import os, inspect
 from pathlib import Path
 from odoo.addons.ya_sale_production_capacity.models import mo_scrap_guard, mo_scrap_native_source, final_packing_supply
@@ -175,9 +180,23 @@ hook='''    # Candidate native guard must reject taking another MO's output, eve
 '''
 needle="    success=True\nfinally:"
 assert fixture.count(needle)==1
-fixture=fixture.replace(needle,hook+needle)
-fixture=fixture.replace("PCK_TRANSFER_NOT_EXECUTED: YES","PCK_TRANSFER_NOT_EXECUTED_BEFORE_SCRAP: YES")
-fixture=fixture.replace("NATIVE_MO1_MO2_SCRAP_ROLLBACK_PASS","NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS")
+if mode=="--scrap":
+    fixture=fixture.replace(needle,hook+needle)
+    fixture=fixture.replace("PCK_TRANSFER_NOT_EXECUTED: YES","PCK_TRANSFER_NOT_EXECUTED_BEFORE_SCRAP: YES")
+    fixture=fixture.replace("NATIVE_MO1_MO2_SCRAP_ROLLBACK_PASS","NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS")
+else:
+    regression='''    assert not supply.get("scrap_proofs") and not supply.get("pck_scrap_proofs")
+    assert expected_waves=={("MO1",product.id):249,("MO2",product.id):252,
+                           ("MO2",second_product.id):250}
+    batch.invalidate_recordset()
+    assert batch.ya_fg_display_status=="transferred",batch.ya_fg_display_status
+    from odoo.addons.ya_sale_production_capacity.models.final_packing_demand import read_final_packing_demand
+    assert read_final_packing_demand(batch)["supply"]==supply
+    print("NO_SCRAP_YIELD_POST_PRODUKSI_REGRESSION_PASS")
+'''
+    fixture=fixture.replace(needle,regression+needle)
+    fixture=fixture.replace("NATIVE_MO1_MO2_FG_VARIANCE_ROLLBACK_PASS",
+        "NATIVE_YIELD_ON_SCRAP_CANDIDATE_REGRESSION_PASS")
 compile(prelude+fixture,"staged_scrap_pck_fixture","exec")
 print(prelude+fixture)
 PY
