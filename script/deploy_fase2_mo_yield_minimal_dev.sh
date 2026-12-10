@@ -70,12 +70,29 @@ CANDIDATES=()
 echo "CONFIGURED_ADDONS_PATHS:"
 for root in "${ADDONS_ROOTS[@]}"; do
     echo "  $root"
-    [[ -d "$root" ]] || continue
-    addon="$root/ya_sale_production_capacity"
-    if [[ -f "$addon/__manifest__.py" && -d "$addon/models"
-          && -f "$addon/models/finished_packing_integration.py" ]]; then
-        CANDIDATES+=("$(readlink -f "$addon/models")")
+    # Inspect protected deployment directories with the same privileges as
+    # the configuration preflight, not Feri's unprivileged shell.
+    if ! sudo test -d "$root"; then
+        echo "    ROOT_NOT_FOUND (sudo): $root"
+        continue
     fi
+    addon="$root/ya_sale_production_capacity"
+    if ! sudo test -e "$addon" && ! sudo test -L "$addon"; then
+        echo "    ADDON_NOT_FOUND (sudo): $addon"
+        continue
+    fi
+    sudo test -f "$addon/__manifest__.py" &&
+        sudo test -d "$addon/models" &&
+        sudo test -f "$addon/models/finished_packing_integration.py" ||
+        fail "Incomplete addon source (checked with sudo): $addon"
+    sudo -u odoo19 test -r "$addon/__manifest__.py" &&
+        sudo -u odoo19 test -x "$addon/models" &&
+        sudo -u odoo19 test -r "$addon/models/finished_packing_integration.py" ||
+        fail "Odoo service user cannot access addon: $addon"
+    resolved="$(sudo readlink -f "$addon/models")" ||
+        fail "Cannot resolve addon models path: $addon"
+    echo "    ADDON_FOUND: $resolved"
+    CANDIDATES+=("$resolved")
 done
 if (( ${#CANDIDATES[@]} != 1 )); then
     echo "MATCHING_ACTIVE_ADDON_COUNT: ${#CANDIDATES[@]}"
@@ -91,7 +108,7 @@ git -C "$REPO" rev-parse --verify "$BASE_REF^{commit}" >/dev/null ||
 REMOTE="$(git -C "$REPO" remote get-url origin)"
 [[ "$REMOTE" == *"yussyakmal-dotcom/odoofromzero"* ]] ||
     fail "Unexpected repository remote: $REMOTE"
-[[ -f "$LIVE/finished_packing_integration.py" ]] || fail "Installed addon source missing"
+sudo test -f "$LIVE/finished_packing_integration.py" || fail "Installed addon source missing"
 sudo systemctl is-active --quiet odoo19 || fail "odoo19 service is not active"
 
 STAGE="$(mktemp -d /tmp/ya-mo-yield-pr3-stage.XXXXXXXX)"
@@ -105,7 +122,7 @@ cleanup() {
     if (( DEPLOY_STARTED == 1 && DEPLOY_OK == 0 )); then
         echo "ROLLBACK: deployment did not finish; restoring backed-up Python files" >&2
         for file in "${FILES[@]}"; do
-            if [[ -f "$BACKUP/$file" ]]; then
+            if sudo test -f "$BACKUP/$file"; then
                 sudo cp -p "$BACKUP/$file" "$LIVE/$file" || true
             fi
         done
@@ -135,7 +152,8 @@ for file in "${FILES[@]}"; do
         fail "Cannot read baseline $rel"
     git -C "$REPO" show "$TARGET_REF:$rel" > "$STAGE/new/$file" ||
         fail "Cannot read PR target $rel"
-    [[ -f "$LIVE/$file" && ! -L "$LIVE/$file" ]] || fail "Missing/symlink live file: $file"
+    sudo test -f "$LIVE/$file" && ! sudo test -L "$LIVE/$file" || fail "Missing/symlink live file: $file"
+    sudo -u odoo19 test -r "$LIVE/$file" || fail "Odoo service user cannot read live file: $file"
     if sudo cmp -s "$STAGE/new/$file" "$LIVE/$file"; then
         echo "ALREADY_TARGET: $file"
     elif sudo cmp -s "$STAGE/base/$file" "$LIVE/$file"; then
@@ -146,7 +164,8 @@ for file in "${FILES[@]}"; do
     fi
 done
 
-/opt/odoo19/venv/bin/python3 -m py_compile "$STAGE/new/"*.py ||
+# Use the verified Python with sudo, without creating root-owned pycache.
+sudo "$PYTHON" -c 'import sys; from pathlib import Path; [compile(Path(p).read_bytes(), p, "exec") for p in sys.argv[1:]]' "$STAGE/new/"*.py ||
     fail "Python syntax failed before installation"
 echo "PREFLIGHT_PYTHON_COMPILE: PASS"
 echo "FILES_REQUIRING_UPDATE: $needs_update"
