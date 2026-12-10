@@ -47,10 +47,23 @@ def _assert_scrap_allowed(mo):
     batch._ya_pp1_frozen_facts()
     final = mo.env["ya.sale.mo2.finalization"].sudo().search([
         ("batch_id", "=", batch.id)])
-    if (batch.state != "production_ok" or len(final) != 1
-            or not final.ya_pp2_design_b_snapshot
+    # MO1 can finish BEFORE PP2 finalization. Its kitchen FG scrap must
+    # remain possible in that interval. MO2 itself requires a PP2 release.
+    mo1 = bool(mo.ya_packing_batch_line_id
+               and mo.ya_packing_batch_line_id.packing_batch_id == batch)
+    mo2_lines = mo.env["ya.sale.mo2.release.line"].sudo().search([
+        ("mo_id", "=", mo.id)])
+    mo2 = bool(len(mo2_lines) == 1
+               and len(final) == 1
+               and mo2_lines.finalization_id == final
+               and final.ya_pp2_design_b_snapshot)
+    if not (mo1 or mo2):
+        raise UserError(_("Bukti relasi native MO1/MO2 tidak sesuai batch."))
+    if (batch.state != "production_ok"
+            or len(final) > 1
+            or (final and not final.ya_pp2_design_b_snapshot)
             or batch.ya_fg_transfer_ids
-            or final.line_ids.ya_mo2_fg_picking_ids
+            or (final and final.line_ids.ya_mo2_fg_picking_ids)
             or batch.ya_store_delivery_ids
             or batch.ya_package_assembly_mo_ids
             or batch.allocation_ids):
