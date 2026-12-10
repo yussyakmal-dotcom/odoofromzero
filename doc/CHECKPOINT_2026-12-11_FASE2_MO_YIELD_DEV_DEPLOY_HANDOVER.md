@@ -2,11 +2,11 @@
 **Tanggal:** 2026-12-11 WIB  
 **Proyek:** ODOO FROM ZERO / YA Bakery / Odoo 19 Community  
 **Repository resmi:** https://github.com/yussyakmal-dotcom/odoofromzero — **main**  
-**Status:** **SOURCE/PURE PASS; DEVELOPMENT DEPLOY PASS; NATIVE PRODUCE MO1/MO2 → PCK ROLLBACK PASS. SCRAP BELUM IMPLEMENTASI.**  
+**Status:** **SOURCE/PURE PASS; DEVELOPMENT DEPLOY PASS; NATIVE PRODUCE MO1/MO2 → PCK ROLLBACK PASS. SCRAP + YIELD + OPERATOR STAGED ROLLBACK PASS; SCRAP LIVE DEV BELUM DEPLOY.**  
 **Instruksi owner:** lanjut bekerja seperti biasa: baca dokumentasi + source GitHub, buat script di GitHub **main**, Feri hanya menjalankan di server; jangan memindahkan pekerjaan ke branch baru, jangan menumpuk patch, jangan meminta audit/tes ulang yang sudah PASS. Jangan mengganti kebijakan bisnis demi algoritma.
 
 ## 1. BIG PICTURE — JANGAN DIHILANGKAN
-Published Planning & Max → RO toko/RO Paket dan confirmed SO → PP1 (RO dan confirmed SO awal sesuai Design B) → native MO1 → PP2 (incremental SO-only MO2 bila shortage) → native MO2 → Kitchen FG Done → Internal Transfer native Dapur→PCK → Post Produksi/Final Packing → DO → Store Receipt.  
+Published Planning & Max → RO toko/RO Paket dan confirmed SO → PP1 (RO dan confirmed SO awal sesuai Design B) → release rencana MO1/MR1 → SO Closing + PP2 (incremental SO-only MO2 bila shortage)/MR2 → pelaksanaan MO1 dan MO2 paralel sesuai material masing-masing → Kitchen FG Done → Internal Transfer native Dapur→PCK → Post Produksi/Final Packing → DO → Store Receipt.  
 **Prioritas Packing final:** SO customer direct & komponen SO Paket (wajib full/exception) → RO Paket toko → RO toko biasa (boleh parsial atau 0); surplus tidak auto-dialokasikan. Frozen PP1/PP2 tetap historis, tidak ditulis ulang supaya cocok dengan hasil. Source stock harus native Done, exact location/free/reservasi, bukan qty rencana atau quant fiktif. Fase 1 jangan berubah. Tidak membuat perubahan di luar scope pengembangan saat ini.
 
 ## 2. PERBAIKAN YANG SUDAH DIKERJAKAN
@@ -19,7 +19,7 @@ Masalah: validasi lama menolak Done finished actual jika tidak sama dengan plann
 3. `addons/ya_sale_production_capacity/models/final_packing_supply.py`: expected receipt berdasarkan actual Done, bukan planned; frozen native MO plan tetap diaudit.
 4. `addons/ya_sale_production_capacity/models/mo2_finished_goods_rules.py`: MO2 over-yield native boleh bila fisik/free dapur cukup; jangan memakai planned sebagai ceiling.
 
-Tidak ada perubahan kode addon Fase 1, tidak ada perubahan model/ACL/view/manifest, tidak perlu `-u` untuk patch Python ini. **Scrap native MO1/MO2 belum masuk main; native yield transfer kini terbukti, evaluasi scrap terpisah.**  
+Tidak ada perubahan kode addon Fase 1, tidak ada perubahan model/ACL/view/manifest, tidak perlu `-u` untuk patch Python ini. **Scrap dikerjakan terpisah dari PR #3; perkembangan kandidat Scrap tercatat di bagian 7.**  
 Skenario yield-only: plan30 → Done29 → transfer29; plan30→Done30→transfer30; plan30→Done32→transfer32 (semua wajib stok dan reservasi valid). Ini skenario ilustratif; bukti native aktual pada bagian 4–5 memakai 250→249/252/250.
 
 ## 3. BUKTI TES SEJAUH INI
@@ -66,7 +66,7 @@ DB_MUTATIONS: ROLLED_BACK
 ```
 Ketiga MO Done, planned tetap 250 masing-masing; actual total 751 vs planned 750; receipts per wave/SKU benar, physical delta kitchen/PCK benar, repeat one-click tidak membuat duplikasi, snapshot PP1/PP2 tetap, tidak ada premature allocation/DO, stok dan reservasi kembali baseline, fixture records yang diperiksa hilang. Nomor dokumen dapat maju karena sequence; ID di atas adalah bukti transaksi sementara, bukan dokumen aktif. Ini native ORM QA di DEV, bukan GUI UAT, bukan sertifikasi Post Produksi/DO/Receipt untuk skenario varians baru. Tidak mengubah Fase1.
 
-**NEXT:** yield selesai pada scope DEV native rollback. Jangan deploy/test ulang yang PASS. Evaluasi Scrap native MO1/MO2 secara terpisah berdasarkan checkpoint 9 Desember dan source Odoo aktif; jangan pakai PR#2 yang ditutup, jangan mengubah empat file yield tanpa bukti masalah baru. Belum ada deploy UAT/production atau implementasi scrap. Jaga prioritas dan alur Post Produksi/DO/receipt. Jangan melakukan perubahan scrap sebelum desain existing dan scope diverifikasi.
+**NEXT:** lihat bagian 7, jangan ulang yield-only pada baseline yang sudah PASS.
 
 ## 6. REFERENSI WAJIB DIBACA BERURUTAN
 - `doc/HANDOVER_ODOO_FROM_ZERO_2026-11-23_RO_TO_STORE_PASS.md` — Fase 1 dan kelanjutan DO/Store Receipt.
@@ -77,3 +77,12 @@ Ketiga MO Done, planned tetap 250 masing-masing; actual total 751 vs planned 750
 - `script/deploy_fase2_mo_yield_minimal_dev.sh`, `script/test_fase2_mo_yield_native_rollback.py`, dan `script/test_fase2_mo_yield_fixture_rollback.py` — bukti dan source untuk deployment/testing yang sudah selesai.
 
 **Aturan interaksi:** pengguna ingin hasil konkret dan instruksi sangat singkat. Developer menyiapkan/mengubah file script di GitHub `main`; Feri cukup `git pull` dan menjalankan satu perintah script; minta output untuk tahap yang memang belum terbukti, tidak terus-menerus bercerita/ulang audit. Jangan pertanyakan info lingkungan yang sudah terdokumentasi.
+
+## 7. SCRAP + YIELD — STAGED PASS, BELUM LIVE DEPLOY (11 Desember 2026)
+**Penegasan owner terbaru:** PP1 dan PP2 adalah urutan PERENCANAAN, bukan urutan pengerjaan MO. Setelah SO Closing + PP2 final, MO1 dan MO2 dapat mulai menurut kesiapan material masing-masing, bisa paralel dan tidak wajib MO1 Done dahulu. Scrap setiap MO setelah MO tersebut Done dan sebelum konsolidasi handoff. One-click transfer ke PCK menunggu seluruh MO eligible Done. MO2 incremental tetap dihitung dari planned MO1 frozen, bukan actual MO1. Jangan melonggarkan guard closing. Uji awal `--early-scrap` salah mencoba Produce sebelum PP2, ditolak oleh guard native `PP2 wajib selesai sebelum pelaksanaan produksi MO1.`; rollback PASS; perubahan yang mencoba mengizinkan scrap pre-PP2 dikembalikan pada `f856e06`. Bukan keputusan mengubah flow bisnis.
+
+- Audit native `74afc98`: dedicated Scrap location 248 (bukan Inventory Adjustment 11), native production_id/scrap_id tersedia, Inventory User create/read/write, 0 transaksi historis. Read-only PASS.
+- Native Scrap `ee74669`: MO1 250-1=249, MO2 250-2=248; physical turun sesuai scrap, reserved tetap, rollback PASS. Pure reconciliation `0bf191e` PASS. Source adapter `9e6be36` PASS: SKU10042 net entitlement 497, free dapur 747 (jangan mengambil 250 stok di luar entitlement).
+- Kandidat net PCK `038287c`: native transfer 249/248/250; reservation guard, immutability, duplicate transfer guard, late kitchen scrap guard, linked PCK scrap proof dan read-only Post Produksi PASS. SKU10042 historical receipt 497, PCK scrap 1, remaining receipt 496, PCK physical 746, reserved 50, free 696, supply upper bound 496. Tidak mengurangi physical/free dua kali. `NATIVE_MO_SCRAP_NET_PCK_STAGED_ROLLBACK_PASS`; rollback verified. Regression no-scrap yield pada kode kandidat `038287c` PASS (249/252/250; `NATIVE_YIELD_ON_SCRAP_CANDIDATE_REGRESSION_PASS`).
+- Kandidat akhir sementara `f856e0607daacdf9182333ad04d1448cdabae583`: perubahan dari kandidat `038287c` adalah default action native MO Scrap, PP2 gate tetap. Run script pada `d5883f3` dengan `--operator-scrap` PASS: `PP2_BEFORE_PRODUCE_GUARD_PRESERVED_PASS`, `NATIVE_MO1_MO2_OPERATOR_SCRAP_PASS`, `NATIVE_MO_SCRAP_OPERATOR_AND_PCK_PASS`, rollback verified. Ordinary temporary MRP User + Inventory User, bukan manager; native Action→Scrap context prefill SKU/lokasi, native Validate. Bukti ORM, bukan GUI UAT. Tidak mengubah ACL/user permanen.
+- **NEXT:** script `9b5458a`, `bash script/run_fase2_mo_scrap_pck_staged_rollback.sh --mo2-first` membuktikan MO2 Done + Scrap saat MO1 masih unfinished, premature PCK ditolak, kemudian MO1 Done dan transfer netto. Target `NATIVE_MO2_FIRST_INDEPENDENT_PRODUCTION_SCRAP_PASS`. Test order independen, bukan simulasi concurrency dua transaksi. Setelah PASS, deploy delapan file Python kandidat secara terjaga ke DEV saja; buat script deployment yang pin commit kandidat, preflight baseline live, backup termasuk file baru, rollback restoration, restart dan read-only loaded-code check. Jangan deploy ulang yield baseline, jangan gunakan PR#2. Belum ada perubahan live Scrap, UAT/production, upgrade atau DB commit. Seluruh batch net zero masih perlu keputusan bisnis terpisah; Post Produksi hanya pembacaan supply yang diuji, bukan release alokasi/DO/Store Receipt varians baru. Fase1 tetap tidak disentuh.
