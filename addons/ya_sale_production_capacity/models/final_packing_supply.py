@@ -11,6 +11,61 @@ from .pp1_native_sources import DB, require, whole
 from .mo_scrap_native_source import read_mo_scrap_proof
 
 
+def read_fg_picking_receipt(picking,wh,dest,company):
+    """Read immutable native incoming moves separately from linked PCK loss.
+
+    Odoo attaches a Scrap move to its source picking. It is an OUTBOUND
+    PCK movement, not another kitchen receipt. Only fully proven linked
+    Done scrap is accepted; unexpected moves still fail closed.
+    """
+    picking.ensure_one()
+    require(picking.state=="done" and picking.company_id==company
+            and picking.date_done and picking.picking_type_id==wh.int_type_id
+            and picking.location_id==wh.lot_stock_id
+            and picking.location_dest_id==dest,"Native PCK receipt not DONE or route mismatch")
+    received=defaultdict(int)
+    losses=defaultdict(int)
+    loss_proofs=[]
+    seen=set()
+    for m in picking.move_ids:
+        require(m.state=="done" and m.company_id==company and m.picking_id==picking,
+                "Native receipt move incomplete")
+        q=whole(m.product_uom._compute_quantity(m.quantity,m.product_id.uom_id,round=False),m.id)
+        require(q>0,"Nonpositive native FG picking movement")
+        pid=m.product_id.id
+        if not m.scrap_id:
+            require(m.location_id==wh.lot_stock_id and m.location_dest_id==dest,
+                    "Native receipt move incomplete")
+            received[pid]+=q
+            continue
+        s=m.scrap_id.sudo()
+        require(s.id not in seen and s.state=="done" and s.date_done
+                and s.date_done>=picking.date_done and s.picking_id==picking
+                and s.company_id==company and s.product_id==m.product_id
+                and s.location_id==dest and m.location_id==dest
+                and s.scrap_location_id==m.location_dest_id
+                and m.location_dest_id.usage=="inventory"
+                and m.location_dest_id.company_id==company
+                and m.location_dest_id.name=="Scrap"
+                and not s.should_replenish and not s.lot_id and not s.owner_id and not s.package_id
+                and s.move_ids.ids==[m.id] and bool(m.move_line_ids)
+                and all(l.location_id==dest and l.location_dest_id==m.location_dest_id
+                        and l.product_id==m.product_id and l.company_id==company
+                        and not l.lot_id and not l.owner_id and not l.package_id
+                        and not l.result_package_id for l in m.move_line_ids),
+                "Invalid linked PCK Scrap proof")
+        declared=s.product_uom_id._compute_quantity(s.scrap_qty,m.product_id.uom_id,round=False)
+        require(abs(q-declared)<1e-7,"Linked PCK Scrap quantity mismatch")
+        seen.add(s.id)
+        losses[pid]+=q
+        loss_proofs.append(dict(picking_id=picking.id,scrap_id=s.id,move_id=m.id,
+                                product_id=pid,qty=q))
+    require(bool(received),"No native incoming PCK receipt")
+    require(all(pid in received and qty<=received[pid] for pid,qty in losses.items()),
+            "Linked PCK Scrap exceeds original receipt")
+    return dict(received),dict(losses),sorted(loss_proofs,key=lambda r:r["move_id"])
+
+
 def read_final_packing_kitchen_supply(batch):
     batch.ensure_one()
     env = batch.env
@@ -39,6 +94,8 @@ def read_final_packing_kitchen_supply(batch):
     receipts=defaultdict(int)
     proofs=[]
     scrap_proofs=[]
+    pck_losses=defaultdict(int)
+    pck_loss_proofs=[]
     def output(mo,fact,qty,handoff):
         product=mo.product_id
         route=fact["kitchen_route"]
@@ -70,18 +127,11 @@ def read_final_packing_kitchen_supply(batch):
             scrap_proofs.append(proof)
         return proof["net_entitlement"]
     def picking_qty(picking,wh):
-        require(picking.state=="done" and picking.company_id==env.company
-                and picking.picking_type_id==wh.int_type_id
-                and picking.location_id==wh.lot_stock_id
-                and picking.location_dest_id==dest,"Native PCK receipt not DONE or route mismatch")
-        out=defaultdict(int)
-        for m in picking.move_ids:
-            require(m.state=="done" and m.location_id==wh.lot_stock_id
-                    and m.location_dest_id==dest,"Native receipt move incomplete")
-            q=whole(m.product_uom._compute_quantity(m.quantity,m.product_id.uom_id,round=False),m.id)
-            require(q>0,"Nonpositive PCK receipt")
-            out[m.product_id.id]+=q
-        return dict(out)
+        received,losses,evidence=read_fg_picking_receipt(picking,wh,dest,env.company)
+        for pid,qty in losses.items():
+            pck_losses[pid]+=qty
+        pck_loss_proofs.extend(evidence)
+        return received
     # Canonical MO1 picking is per batch/kitchen, not per MO.
     groups=defaultdict(dict)
     for row in batch.line_ids:
@@ -141,13 +191,21 @@ def read_final_packing_kitchen_supply(batch):
         free=physical-reserved
         # This is only an upper bound. A different slot may also have
         # prior claims on fungible unreserved units; no reservation here.
+        # A linked PCK scrap belongs to the receipt it explicitly references.
+        # Free stock already reflects the loss; apply independent ceilings,
+        # never subtract it a second time from physical/free stock.
+        remaining=receipts[pid]-pck_losses[pid]
+        require(remaining>=0,"Negative remaining receipt")
         rows.append(dict(product_id=pid,sku=product.default_code,
                          mo1_mo2_received_qty=receipts[pid],pck_physical=physical,
                          pck_reserved=reserved,pck_free=free,
-                         slot_supply_upper_bound=min(receipts[pid],free),
+                         slot_supply_upper_bound=min(remaining,free),
                          confirmed_so_qty=fact["confirmed_so_qty"],
                          original_ro_package_qty=fact["original_ro_package_qty"],
                          original_ro_store_qty=fact["original_ro_store_qty"]))
+        if pck_losses[pid]:
+            rows[-1].update(pck_linked_scrapped_qty=pck_losses[pid],
+                            remaining_receipt_qty=remaining)
     result=dict(batch_id=batch.id,finalization_id=final.id,
                 delivery_date=str(batch.delivery_date),slot=batch.slot,pck_id=pck.id,
                 rows=rows,receipt_proofs=sorted(proofs,key=lambda r:(r["wave"],r["picking_id"],r["product_id"])),
@@ -155,4 +213,6 @@ def read_final_packing_kitchen_supply(batch):
                 package_pck_components_not_verified=True,no_allocation_or_reservation=True)
     if scrap_proofs:
         result["scrap_proofs"]=sorted(scrap_proofs,key=lambda r:r["mo_id"])
+    if pck_loss_proofs:
+        result["pck_scrap_proofs"]=sorted(pck_loss_proofs,key=lambda r:r["move_id"])
     return result

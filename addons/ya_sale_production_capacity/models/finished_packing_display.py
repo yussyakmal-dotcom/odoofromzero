@@ -6,6 +6,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 from .pp1_native_sources import DB, PP1SourceError
 from .mo_scrap_native_source import read_mo_scrap_proof, read_kitchen_scrap_entitlement
+from .final_packing_supply import read_fg_picking_receipt
 from collections import defaultdict
 from .mr_stage_display import _table, _qty
 
@@ -63,6 +64,8 @@ class FinishedPackingDisplay(models.Model):
             positive_mo1_kitchens=set()
             positive_mo2=0
             net_rows=defaultdict(list)
+            pck=self.env['stock.warehouse'].sudo().search([('code','=','PCK'),('company_id','=',self.env.company.id)])
+            receipt_cache={}
             for wave,wave_mos in (("MO1",mo1),("MO2",mo2)):
                 for mo in wave_mos.sorted(key=lambda m:(m.picking_type_id.warehouse_id.id,m.product_id.id,m.id)):
                     prod=mo.product_id
@@ -79,9 +82,22 @@ class FinishedPackingDisplay(models.Model):
                         linked=picks.filtered(lambda p:p.ya_fg_batch_id==batch and p.ya_fg_kitchen_id==wh)
                     else:
                         linked=final.line_ids.filtered(lambda l:l.mo_id.id==mo.id).ya_mo2_fg_picking_ids.with_env(self.env)
-                    received=sum(m.product_uom._compute_quantity(m.quantity,prod.uom_id,round=False)
-                        for m in linked.move_ids.filtered(lambda m:m.state=="done" and m.product_id==prod))
+                    received=0
                     transfer_status=", ".join("%s (%s)"%(p.name,p.state) for p in linked) or _("Belum transfer")
+                    if linked:
+                        try:
+                            if len(linked)!=1 or len(pck)!=1:
+                                raise PP1SourceError("Invalid PCK receipt linkage")
+                            if linked.id not in receipt_cache:
+                                receipt_cache[linked.id]=read_fg_picking_receipt(
+                                    linked,wh,pck.lot_stock_id,self.env.company)
+                            quantities,losses,_evidence=receipt_cache[linked.id]
+                            received=quantities.get(prod.id,0)
+                            if losses.get(prod.id):
+                                transfer_status += " | Scrap PCK: "+_qty(losses[prod.id])
+                        except PP1SourceError as exc:
+                            matches=False
+                            transfer_status += " | "+str(exc)
                     scrap=net=None
                     if mo.state=="done":
                         try:
