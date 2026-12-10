@@ -21,3 +21,4 @@ jobs:
         run: |
           python3 -m compileall -q addons/ya_sale_production_capacity/models
           python3 script/test_fase2_mo_yield_minimal_pure.py
+          python3 -m py_compile script/test_fase2_mo_yield_native_rollback.py
