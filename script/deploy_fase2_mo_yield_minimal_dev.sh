@@ -17,7 +17,8 @@ HOST="$(hostname -s)"
 [[ "$HOST" == "odoo19c" ]] || fail "Expected development host odoo19c, got $HOST"
 
 REPO="${YA_REPO:-$HOME/odoofromzero}"
-LIVE="/opt/odoo19/custom-addons/ya_sale_production_capacity/models"
+CONF="/etc/odoo19.conf"
+PYTHON="/opt/odoo19/venv/bin/python3"
 TARGET_REF="origin/main"
 # Fixed known-good source baseline before the four-file yield correction.
 BASE_REF="5ff20aefb17eb229073726c09b03615aa7cb1a53"
@@ -29,8 +30,51 @@ FILES=(
   mo2_finished_goods_rules.py
 )
 
-[[ -d "$REPO" && -d "$LIVE" ]] || fail "Repo or existing deployed addon not found"
+[[ -d "$REPO" ]] || fail "Repository checkout missing: $REPO"
+[[ -f "$CONF" && -x "$PYTHON" ]] || fail "Odoo 19 config/Python missing"
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null || fail "Invalid Git checkout"
+
+# Only configured Odoo addons roots may be deployment targets. Never assume
+# that /opt/odoo19/custom-addons exists; never create a new addon directory
+# just to make this patch deployable.
+ADDONS_CONFIG="$(
+    sudo "$PYTHON" - "$CONF" <<'PY'
+import configparser
+import os
+import sys
+cfg = configparser.RawConfigParser(strict=False)
+if not cfg.read(sys.argv[1]):
+    sys.exit("Cannot read Odoo config")
+if not cfg.has_section("options"):
+    sys.exit("Missing [options] section in Odoo config")
+raw = cfg.get("options", "addons_path", fallback="").strip()
+if not raw:
+    sys.exit("No addons_path in Odoo config")
+for root in raw.split(","):
+    root = root.strip()
+    if root:
+        print(os.path.abspath(os.path.expanduser(root)))
+PY
+)" || fail "Failed to parse configured Odoo addons paths"
+mapfile -t ADDONS_ROOTS <<< "$ADDONS_CONFIG"
+CANDIDATES=()
+echo "CONFIGURED_ADDONS_PATHS:"
+for root in "${ADDONS_ROOTS[@]}"; do
+    echo "  $root"
+    [[ -d "$root" ]] || continue
+    addon="$root/ya_sale_production_capacity"
+    if [[ -f "$addon/__manifest__.py" && -d "$addon/models"
+          && -f "$addon/models/finished_packing_integration.py" ]]; then
+        CANDIDATES+=("$(readlink -f "$addon/models")")
+    fi
+done
+if (( ${#CANDIDATES[@]} != 1 )); then
+    echo "MATCHING_ACTIVE_ADDON_COUNT: ${#CANDIDATES[@]}"
+    fail "Expected exactly one installed YA Fase2 addon in configured paths. No deployment, no restart."
+fi
+LIVE="${CANDIDATES[0]}"
+echo "ACTIVE_ADDON_MODELS_PATH: $LIVE"
+
 git -C "$REPO" rev-parse --verify "$TARGET_REF^{commit}" >/dev/null ||
     fail "Missing origin/main locally. Run git pull --ff-only"
 git -C "$REPO" rev-parse --verify "$BASE_REF^{commit}" >/dev/null ||
@@ -38,9 +82,7 @@ git -C "$REPO" rev-parse --verify "$BASE_REF^{commit}" >/dev/null ||
 REMOTE="$(git -C "$REPO" remote get-url origin)"
 [[ "$REMOTE" == *"yussyakmal-dotcom/odoofromzero"* ]] ||
     fail "Unexpected repository remote: $REMOTE"
-[[ -f /etc/odoo19.conf ]] || fail "Odoo 19 configuration not found"
-[[ -x /opt/odoo19/venv/bin/python3 ]] || fail "Odoo 19 Python not found"
-[[ -f "$LIVE/finished_packing_integration.py" ]] || fail "Expected installed addon missing"
+[[ -f "$LIVE/finished_packing_integration.py" ]] || fail "Installed addon source missing"
 sudo systemctl is-active --quiet odoo19 || fail "odoo19 service is not active"
 
 STAGE="$(mktemp -d /tmp/ya-mo-yield-pr3-stage.XXXXXXXX)"
@@ -106,7 +148,15 @@ if [[ "$MODE" == "--check" ]]; then
 fi
 
 if (( needs_update == 0 )); then
-    echo "ALREADY_INSTALLED: all four files equal current main; no restart"
+    # A repo-based addons_path can already point at main after git pull,
+    # while the shared Odoo worker still has the old Python code imported.
+    echo "ALREADY_TARGET: active addon files equal current main"
+    sudo systemctl restart odoo19 || fail "odoo19 restart failed"
+    sudo systemctl is-active --quiet odoo19 || fail "odoo19 not active after restart"
+    echo "DEPLOY_MAIN_MO_YIELD_DEV_PASS"
+    echo "FILES_UPDATED: 0; WORKER_RESTARTED: YES"
+    echo "DATABASE_WRITES: NONE; ADDON_UPGRADE: NONE"
+    echo "NATIVE_MO_TO_PCK_TEST: STILL_PENDING"
     exit 0
 fi
 
