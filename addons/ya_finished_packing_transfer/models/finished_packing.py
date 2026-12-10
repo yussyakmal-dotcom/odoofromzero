@@ -84,6 +84,14 @@ class YaFinishedPackingBatch(models.Model):
                 "Transaction rolled back; no partial batch shipment."
             ))
 
+    def _ya_fg_finished_mo_transfer_qty(self, mo, done_qty):
+        """Extension hook; Fase1 default sends exactly native Done finished output.
+
+        Fase2 addons may subtract only verified native DONE kitchen FG scrap.
+        No planned-stock substitution and no change to Fase1 behavior.
+        """
+        return done_qty
+
     def action_ya_fg_move_to_packing(self):
         """Atomically make and validate standard internal movements per kitchen.
 
@@ -157,6 +165,7 @@ class YaFinishedPackingBatch(models.Model):
                     m.quantity, mo.product_id.uom_id, round=False
                 ) for m in finished
             )
+            qty = self._ya_fg_finished_mo_transfer_qty(mo, qty)
             if float_compare(
                 qty, 0, precision_rounding=mo.product_id.uom_id.rounding
             ) <= 0:
