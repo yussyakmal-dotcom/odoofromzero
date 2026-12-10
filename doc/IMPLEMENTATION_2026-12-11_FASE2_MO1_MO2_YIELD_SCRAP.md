@@ -60,3 +60,13 @@ Lalu verifikasi install/view/ACL dan native rollback test dengan kasus kurang/le
 - Tidak ada klaim native end-to-end PASS pada branch ini.
 
 **Keputusan untuk merge:** tunggu syntax/pure test, view load dan native rollback test kasus nyata. Jangan merge langsung hanya karena kode sudah committed.
+
+## Update implementasi lanjutan — 11 Desember 2026 (source review + CI)
+
+- **MO1 dapat mencatat scrap dapur sesudah MO1 Done meskipun PP2 belum final**. MO2 tetap mensyaratkan relasi native release PP2 valid. Scrap ditutup saat transfer FG batch sudah mulai; jangan membuat scrap dapur setelah perpindahan ke PCK.
+- Pembaca `mrp.production.scrap_ids` menggunakan `sudo()` **untuk membaca evidence terikat MO saja**, karena Packing Admin/production user mungkin tidak punya ACL `stock.scrap`. Native scrap posting tetap menggunakan wizard guard dan operator group checks; tidak ada bypass action umum.
+- MO1 menerapkan helper `reconcile_finished_yield(...)` dengan **exact kitchen physical minus reserved** (tanpa lot/owner/package), kemudian Fase2 tetap mewajibkan Odoo native assignment/Done pada picking.
+- **Odoo 19 upstream source** terverifikasi: `stock.scrap.production_id` adalah relasi native ke `mrp.production`; `stock.scrap.action_validate()` memvalidasi dan memposting stock.move; scrap setelah MO Done default source adalah lokasi tujuan MO. `mrp.production.button_mark_done` dan `_post_inventory` memposting actual finished move, bukan memaksa nilai planned untuk setiap completed move. Risiko wizard backorder saat hasil kurang harus masuk uji operator.
+- **GitHub Actions otomatis** pada branch ini: source Python compile, dua pengujian pure (`test_fase2_ya_production_yield_pure.py` dan `test_fase2_ya_mo2_yield_variance_pure.py`), XML well-formed **PASS** untuk push commit `7ee8538a` (run `48643181796`) dan pull request (run `48643197315`). Ini **bukan test native Odoo view-load atau stock posting**.
+- **Rencana & actual tetap dipisah**. Jangan otomatis mengubah raw material consumed Qty pada over-yield; kasus kelebihan hasil cetakan berarti konsumsi bahan harus berdasarkan kejadian sebenarnya, bukan otomatis disamakan ke 32 unit.
+- **Known pending**: uji wizard native scrap sesungguhnya, ACL/view, biaya, operator workflow 29/30 & 32/30, MO1 sebelum PP2, MO2 setelah PP2, PCK receipt, dan allocation/full SO. Semua masih fail-closed sampai tersedia bukti.
