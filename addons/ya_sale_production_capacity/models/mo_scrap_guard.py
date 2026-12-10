@@ -78,43 +78,26 @@ class DesignBFinishedScrap(models.Model):
                 mo=scrap.production_id
                 product=scrap.product_id
                 finals=self.env["ya.sale.mo2.finalization"].sudo().search([("batch_id","=",batch.id)])
-                if (len(finals)>1 or (finals and not finals.ya_pp2_design_b_snapshot)
+                if (len(finals)!=1 or not finals.ya_pp2_design_b_snapshot
                         or batch.state!="production_ok" or mo.state!="done"
                         or scrap.state!="draft" or scrap.move_ids
                         or batch.ya_fg_transfer_ids or finals.line_ids.ya_mo2_fg_picking_ids
                         or batch.ya_store_delivery_ids or batch.ya_package_assembly_mo_ids
                         or batch.allocation_ids):
                     raise UserError(_("FG Scrap dapur hanya setelah MO Done dan sebelum transfer Packing."))
-                # MO1 can be Done before PP2 exists. Its immutable PP1
-                # snapshot is already sufficient evidence of its plan/route.
-                # No extra production or change to the PP2 forecast.
-                mo_link=mo.sudo().ya_packing_batch_line_id
-                if mo_link:
-                    pp1=batch._ya_pp1_frozen_facts()
-                    rows=[r for r in pp1["sku_forecasts"] if r["product_id"]==product.id]
-                    if len(rows)!=1 or mo_link.batch_id!=batch or mo_link.mo_id!=mo:
+                pp2=finals._ya_pp2_frozen_facts()
+                rows=[r for r in pp2["sku_forecasts"] if r["product_id"]==product.id]
+                if len(rows)!=1:
+                    raise UserError(_("MO Scrap outside frozen forecast."))
+                fact=rows[0]
+                if mo.ya_packing_batch_line_id:
+                    if fact["mo1_id"]!=mo.id or mo.ya_packing_batch_line_id.batch_id!=batch:
                         raise UserError(_("MO1 Scrap linkage mismatch."))
-                    fact=rows[0]
-                    planned=fact["forecast_mo1_qty"]
-                    if mo_link.qty_production!=planned or pp1["company_id"]!=mo.company_id.id:
-                        raise UserError(_("MO1 Scrap frozen plan mismatch."))
-                    if finals:
-                        pp2=finals._ya_pp2_frozen_facts()
-                        current=[r for r in pp2["sku_forecasts"] if r["product_id"]==product.id]
-                        if (len(current)!=1 or current[0]["mo1_id"]!=mo.id
-                                or current[0]["preexisting_mo1_qty"]!=planned
-                                or current[0]["bom_id"]!=fact["bom_id"]
-                                or current[0]["kitchen_route"]!=fact["kitchen_route"]):
-                            raise UserError(_("MO1 Scrap PP1/PP2 identity mismatch."))
+                    planned=fact["preexisting_mo1_qty"]
                 else:
-                    if len(finals)!=1:
-                        raise UserError(_("MO2 Scrap requires finalized PP2."))
-                    pp2=finals._ya_pp2_frozen_facts()
-                    rows=[r for r in pp2["sku_forecasts"] if r["product_id"]==product.id]
                     line=finals.line_ids.filtered(lambda l:l.mo_id.id==mo.id)
-                    if len(rows)!=1 or len(line)!=1 or line.product_id!=product:
+                    if len(line)!=1:
                         raise UserError(_("MO2 Scrap linkage mismatch."))
-                    fact=rows[0]
                     planned=line.qty_mo2
                 company=mo.company_id
                 location=mo.location_dest_id
@@ -186,7 +169,8 @@ class DesignBManufacturingScrapAction(models.Model):
         if not self.env.user.has_group("stock.group_stock_user"):
             raise UserError(_("Inventory User required for native Scrap."))
         finals=self.env["ya.sale.mo2.finalization"].sudo().search([("batch_id","=",batch.id)])
-        if (batch.ya_fg_transfer_ids or finals.line_ids.ya_mo2_fg_picking_ids
+        if (len(finals)!=1 or not finals.ya_pp2_design_b_snapshot
+                or batch.ya_fg_transfer_ids or finals.line_ids.ya_mo2_fg_picking_ids
                 or batch.ya_store_delivery_ids or batch.ya_package_assembly_mo_ids
                 or batch.allocation_ids):
             raise UserError(_("FG Scrap dapur hanya sebelum transfer Packing."))
