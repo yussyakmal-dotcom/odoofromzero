@@ -21,7 +21,10 @@ class YaFinishedYieldEvidence(models.Model):
         kitchen = self.location_dest_id
         qty = 0.0
         # The MO native scrap relation prevents claiming another MO's scrap.
-        for scrap in self.scrap_ids:
+        # Packing Admin and production users may read the MO without
+        # stock.scrap ACL. Read the scoped native evidence as sudo only;
+        # never sudo the caller's write or the handoff validation action.
+        for scrap in self.sudo().scrap_ids:
             if scrap.product_id != product or scrap.location_id != kitchen:
                 continue
             if (scrap.state != "done" or scrap.company_id != self.company_id
