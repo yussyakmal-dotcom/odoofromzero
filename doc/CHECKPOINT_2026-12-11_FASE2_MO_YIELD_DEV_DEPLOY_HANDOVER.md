@@ -2,7 +2,7 @@
 **Tanggal:** 2026-12-11 WIB  
 **Proyek:** ODOO FROM ZERO / YA Bakery / Odoo 19 Community  
 **Repository resmi:** https://github.com/yussyakmal-dotcom/odoofromzero — **main**  
-**Status:** **SOURCE/PURE PASS; DEVELOPMENT DEPLOY PASS; NATIVE PRODUCE MO1/MO2 → PCK ROLLBACK PASS. SCRAP + YIELD + OPERATOR + MO2-FIRST STAGED ROLLBACK PASS; SCRAP LIVE DEV DEPLOY PASS; GUI PENDING.**  
+**Status:** **SOURCE/PURE PASS; DEVELOPMENT DEPLOY PASS; NATIVE PRODUCE MO1/MO2 → PCK ROLLBACK PASS. SCRAP + YIELD + OPERATOR + MO2-FIRST STAGED ROLLBACK PASS; SCRAP LIVE DEV DEPLOY PASS; GUI DEV MO1 SCRAP → TOKO OWNER PASS (12 DESEMBER 2026).**  
 **Instruksi owner:** lanjut bekerja seperti biasa: baca dokumentasi + source GitHub, buat script di GitHub **main**, Feri hanya menjalankan di server; jangan memindahkan pekerjaan ke branch baru, jangan menumpuk patch, jangan meminta audit/tes ulang yang sudah PASS. Jangan mengganti kebijakan bisnis demi algoritma.
 
 ## 1. BIG PICTURE — JANGAN DIHILANGKAN
@@ -96,8 +96,12 @@ BUSINESS_DATA_WRITES: NONE; ADDON_UPGRADE: NONE
 GUI_UAT: PENDING
 ```
 
-## 8. NEXT — GUI DEV OPERATOR, BUKAN UAT SERVER
-Gunakan database development `erp-yussyakmal-mrp-test-RO_SO` saja. Tidak ulang deploy/staged rollback yang PASS. Pilih batch TEST baru/eligible yang PP2 finalized, material siap, belum FG transfer/DO. Seluruh fixture rollback sebelumnya hilang; jangan gunakan nomor MO/picking sementara di log atau ubah histori batch 60/61. Belum ada bukti batch baru eligible permanen saat ini. Jika tidak ada, buat skenario test melalui flow normal pada slot baru; jangan inject quant, bypass cutoff, atau mengubah transaksi historis. Perubahan melalui GUI adalah transaksi test sungguhan, bukan rollback shell.
-- MO Produksi: pilih satu MO test Done, Action → Scrap. SKU dan lokasi dapur + Scrap default, alasan dan Qty diisi operator, no replenish. Native Scrap Products. Operator ordinary MRP User + Inventory User (akses real user tetap perlu GUI verify). MO2 dapat Done/Scrap dahulu, MO1 tidak wajib Done dahulu.
-- Produk Jadi ke Packing: cek Hasil Aktual, Scrap Dapur, Qty Netto, Qty Terkirim. Saat MO lain belum Done, status menunggu; saat semua Done, Pindahkan ke Packing oleh Packing Admin. Lihat Mutasi ke Packing, cek native receipt netto dan tidak ada duplikasi. Post Produksi baca supply/remaining receipt; belum release allocation/DO sampai pengujian disepakati.
-- Langkah awal GUI: buka menu MO Produksi dan pilih MO test eligible; screenshot form/action sebelum posting. Jika tidak tersedia, laporkan tampilan daftar/filter; jangan posting pada data historis. Tidak perlu lagi tes staged yang sudah PASS. Semua-zero batch masih memerlukan keputusan terpisah; mandatory reason/approval policy dan PCK scrap posting guard di luar bukti saat ini. Pengujian native membuktikan pembacaan linked PCK scrap dan batas supply, bukan pengamanan posting PCK scrap. Belum UAT server/production atau regresi penuh allocation/DO/store receipt untuk varians; Fase1 tetap.
+## 8. GUI DEV — OWNER PASS SAMPAI TOKO (12 Desember 2026 WIB)
+Database target development `erp-yussyakmal-mrp-test-RO_SO`. Kandidat aktif `f856e06`. Pengujian GUI nyata, bukan fixture rollback.
+- Screenshot native MO Action → Scrap Products: SKU [10040] Sosis Lampung Satuan terisi, Qty 1 Pcs, Source ASN/Stock, Scrap Location Scrap, Replenish Quantities tidak dicentang. Scrap Reason terlihat kosong pada screenshot sebelum posting; tidak ada bukti apakah alasan kemudian diisi.
+- Screenshot Produk Jadi ke Packing: batch Packing 2026-Dec-20 S1, 2 dapur, MO1=2, MO2=0, dua MO Done, status Siap ke Packing, internal transfer 0 sebelum transfer.
+- Dapur Asin, SKU10040, ASN/MO/00122: Qty MO 250, Hasil Aktual 250, Scrap Dapur 1, Qty Netto 249 Pcs.
+- Dapur Pastry, SKU12379 Tuna Pastry, PST/MO/00053: Qty MO 40, Hasil Aktual 40, Scrap Dapur 0, Qty Netto 40 Pcs. Total netto 289 Pcs. Screenshot membuktikan kalkulasi dan UI sebelum handoff.
+- Owner kemudian melaporkan "sudah ok sampai toko". Catat sebagai **GUI DEV end-to-end OWNER PASS** untuk skenario tersebut: Scrap → Packing → Post Produksi → DO → penerimaan toko. Bukti sesudah transfer adalah konfirmasi owner, bukan audit independen qty/ID DO atau receipt per toko. Jangan mengarang distribusi atau jumlah aktual per toko.
+- Scope bukti: GUI batch MO1-only, MO2-first dan Scrap MO2 sudah native ORM PASS terpisah; bukan GUI MO2, bukan simultan concurrency. Jangan ulang pengujian yang sudah PASS tanpa perubahan relevan. Tidak ada perubahan kode pada penutupan ini.
+- **Penutupan scope Yield/Scrap DEV:** berhasil; jangan lanjut patch tanpa masalah baru. Belum deploy UAT server/production. Keputusan seluruh batch net zero, mandatory reason/approval dan guard posting Scrap PCK belum ditetapkan/teruji; linked PCK Scrap receipt/supply read-only sudah PASS. Jangan diam-diam menentukan kebijakan tersebut. Fase 1 tetap. Lanjut berdasarkan prioritas owner berikutnya.
