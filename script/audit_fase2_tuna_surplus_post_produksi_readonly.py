@@ -57,7 +57,19 @@ try:
                         "DONE",sum(m.product_uom._compute_quantity(m.quantity,product.uom_id,round=False)
                             for m in moves if m.state=="done"))
     else:
-        demand=read_final_packing_demand(batch)
+        # Use a real existing Packing Admin, never create a user or modify ACL.
+        users=env["res.users"].sudo().search([
+            ("active","=",True),("share","=",False),
+            ("company_ids","in",[company.id])],order="id")
+        operators=users.filtered(lambda u:u.with_user(u).has_group("ya_store_ro.group_ya_packing_admin"))
+        assert operators, "STOP_NO_EXISTING_PACKING_ADMIN"
+        operator=operators[0]
+        operator_batch=batch.with_user(operator).with_context(
+            allowed_company_ids=[company.id]).with_company(company).sudo(False)
+        assert operator_batch.env.user.has_group("ya_store_ro.group_ya_packing_admin")
+        operator_batch.check_access("read")
+        print("EXISTING_PACKING_ADMIN_ID:",operator.id)
+        demand=read_final_packing_demand(operator_batch)
         proposal=auto_allocate(demand,allocate_capacity_prorata,allocate_surplus_prorata)
         validated=validate_proposal(demand,proposal)
         print("EVIDENCE_MODE: CURRENT_PURE_PREVIEW_NOT_APPROVAL")
