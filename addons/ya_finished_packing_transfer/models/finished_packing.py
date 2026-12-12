@@ -9,7 +9,6 @@ from collections import defaultdict
 from odoo import fields, models, _
 from odoo.exceptions import UserError
 from odoo.tools import float_compare
-from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 
 
 TEST_DB = "erp-yussyakmal-mrp-test"
@@ -205,8 +204,7 @@ class YaFinishedPackingBatch(models.Model):
                 "company_id": packing.company_id.id,
                 "location_id": kitchen.lot_stock_id.id,
                 "location_dest_id": dest.id,
-                "origin": "YA-FG-%s-%s / Pengiriman %s %s" % (
-                    self.id, kitchen.code, format_ymondd(self.delivery_date), self.slot),
+                "origin": "YA-FG-%s-%s" % (self.id, kitchen.code),
             })
             moves = Move.create([{
                 "picking_id": picking.id,

@@ -222,11 +222,8 @@ class YaMo2FinishedGoodsRelease(models.Model):
 
         Picking = self.env["stock.picking"].with_company(company)
         Move = self.env["stock.move"].with_company(company)
-        from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
-        prefix = "YA-MO2-FG-%s" % mo.id
-        origin = "%s / Pengiriman %s %s" % (prefix, format_ymondd(batch.delivery_date), batch.slot)
-        if Picking.search_count(["|", ("origin", "=", prefix),
-                                 ("origin", "=like", prefix + " / %")]):
+        origin = "YA-MO2-FG-%s" % mo.id
+        if Picking.search_count([("origin", "=", origin)]):
             raise UserError(_("Unlinked/duplicate MO2 FG picking origin; reconcile."))
 
         vals = {

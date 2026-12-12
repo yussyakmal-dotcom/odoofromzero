@@ -328,9 +328,7 @@ class YaStoreDeliveryPicking(models.Model):
                 "company_id": dispatch.company_id.id,
                 "location_id": transit.id,
                 "location_dest_id": store.lot_stock_id.id,
-                "origin": "%s / Pengiriman %s %s" % (
-                    dispatch.name, dispatch.ya_store_batch_id.delivery_date_label,
-                    dispatch.ya_store_batch_id.slot),
+                "origin": dispatch.name,
             })
             self.env["stock.move"].create([{
                 "picking_id": receipt.id,

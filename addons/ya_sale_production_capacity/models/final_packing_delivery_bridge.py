@@ -8,7 +8,6 @@ required before exposing any operational entry point.
 """
 from collections import defaultdict
 from odoo.addons.ya_store_ro.models.packing_lock import lock_ro_slot
-from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 from .pp1_native_sources import DB, require
 
 
@@ -100,8 +99,7 @@ def _qa_generate_native_deliveries(batch,demand,validated):
                 qty=line.product_uom_id._compute_quantity(line.product_uom_qty,line.product_id.uom_id,round=False)
                 require(abs(qty-row["qty_allocated"])<1e-7,"Native SO quantity changed")
                 lines.append((row["product_id"],row["qty_allocated"],line.id))
-            origin="%s / Pengiriman %s %s"%(order.name,format_ymondd(batch.delivery_date),batch.slot)
-            picking=create_picking(dest,origin,dict(partner_id=partner.id),lines)
+            picking=create_picking(dest,order.name,dict(partner_id=partner.id),lines)
             require(set(picking.move_ids.mapped("sale_line_id").ids)=={x[2] for x in lines},
                     "Native customer DO lost original sale lines")
             require(picking in order.picking_ids,"Native SO delivery link missing")

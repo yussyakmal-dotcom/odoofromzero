@@ -9,7 +9,6 @@ from odoo import models, _
 from odoo.exceptions import UserError
 from odoo.tools import float_compare
 from odoo.addons.ya_store_ro.models.packing_lock import lock_ro_slot
-from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 from .pp1_native_sources import DB, PP1SourceError
 from .final_packing_supply import read_final_packing_kitchen_supply
 from .mo_scrap_native_source import read_mo_scrap_proof, read_kitchen_scrap_entitlement
@@ -81,10 +80,8 @@ class PackingBatchFinishedIntegration(models.Model):
                     or operation.code!="internal" or operation.company_id!=company
                     or operation.warehouse_id!=wh or wh.lot_stock_id.usage!="internal"):
                 raise UserError(_("Invalid MO1 native internal operation."))
-            prefix="YA-FG-%s-%s"%(self.id,wh.code)
-            origin="%s / Pengiriman %s %s"%(prefix,format_ymondd(self.delivery_date),self.slot)
-            if self.env["stock.picking"].sudo().search_count([
-                    "|",("origin","=",prefix),("origin","=like",prefix+" / %")]):
+            origin="YA-FG-%s-%s"%(self.id,wh.code)
+            if self.env["stock.picking"].sudo().search_count([("origin","=",origin)]):
                 raise UserError(_("Unlinked/duplicate MO1 FG origin."))
             picking=self.env["stock.picking"].with_company(company).create({
                 "ya_fg_batch_id":self.id,"ya_fg_kitchen_id":wh.id,
