@@ -1,8 +1,8 @@
-"""Targeted read-only DEV check: Tuna Pastry yield 80 -> 85, batch 74.
-No review/release/DO creation. Reuse the existing demand and proposal contract.
+"""Targeted rollback-only DEV check: Tuna Pastry yield 80 -> 85, batch 74.
+No review/release/DO creation. Native slot fence requires a temporary SQL write.
+Keep the real lock and always roll back; no persistent business or fence writes.
 """
 import socket
-from collections import defaultdict
 from odoo.addons.ya_sale_production_capacity.models.final_packing_supply import read_fg_picking_receipt
 from odoo.addons.ya_sale_production_capacity.models.final_packing_demand import read_final_packing_demand
 from odoo.addons.ya_sale_production_capacity.models.final_packing_proposal_rules import (
@@ -14,7 +14,13 @@ assert socket.gethostname().split(".")[0]=="odoo19c", "STOP_WRONG_HOST"
 assert env.cr.dbname=="erp-yussyakmal-mrp-test-RO_SO", "STOP_WRONG_DB"
 env.cr.rollback()
 env.invalidate_all(flush=False)
-env.cr.execute("SET TRANSACTION READ ONLY")
+# The native read adapter calls lock_ro_slot(), which upserts the slot fence.
+# Do not bypass or patch the lock. The entire shell transaction is rolled back.
+env.cr.execute("SET TRANSACTION READ WRITE")
+env.cr.execute("SELECT revision FROM ya_consolidation_slot_fence WHERE delivery_date=%s AND slot=%s",
+               ("2026-12-16","S2"))
+fence_before=env.cr.fetchall()
+print("MODE: ROLLBACK_ONLY_NATIVE_SLOT_FENCE")
 try:
     batch=env["ya.packing.batch"].sudo().browse(74).exists()
     assert len(batch)==1 and str(batch.delivery_date)=="2026-12-16" and batch.slot=="S2", "STOP_BATCH_IDENTITY"
@@ -70,6 +76,8 @@ try:
         operator_batch.check_access("read")
         print("EXISTING_PACKING_ADMIN_ID:",operator.id)
         demand=read_final_packing_demand(operator_batch)
+        print("TUNA_CURRENT_SUPPLY_BEFORE_PROPOSAL:",
+              next(r for r in demand["supply"]["rows"] if r["product_id"]==pid))
         proposal=auto_allocate(demand,allocate_capacity_prorata,allocate_surplus_prorata)
         validated=validate_proposal(demand,proposal)
         print("EVIDENCE_MODE: CURRENT_PURE_PREVIEW_NOT_APPROVAL")
@@ -83,7 +91,17 @@ try:
             print("ALLOCATION_ROW:",row)
     balance=next(r for r in validated["component_balances"] if r["source_kind"]=="KITCHEN" and r["product_id"]==pid)
     print("TUNA_COMPONENT_BALANCE:",balance)
-    print("TUNA_POST_PRODUKSI_READONLY_PASS")
+    print("TUNA_POST_PRODUKSI_EVIDENCE_PASS")
 finally:
     env.cr.rollback()
-    print("BUSINESS_DATA_WRITES: NONE")
+    env.invalidate_all(flush=False)
+    print("EXPLICIT_ROLLBACK_EXECUTED")
+    with env.registry.cursor() as cr:
+        cr.execute("SET TRANSACTION READ ONLY")
+        cr.execute("SELECT revision FROM ya_consolidation_slot_fence WHERE delivery_date=%s AND slot=%s",
+                   ("2026-12-16","S2"))
+        after=cr.fetchall()
+        assert after==fence_before, ("STOP_FENCE_CHANGED_OR_CONCURRENT_ACTIVITY",fence_before,after)
+    print("SLOT_FENCE_ROLLBACK_VERIFIED")
+    print("BUSINESS_DATA_WRITES: NONE COMMITTED")
+print("TUNA_POST_PRODUKSI_ROLLBACK_AUDIT_PASS")
