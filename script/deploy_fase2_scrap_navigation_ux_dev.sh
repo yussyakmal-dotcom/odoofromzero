@@ -8,7 +8,8 @@ fail(){ echo "STOP: $*" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 [[ "$(git branch --show-current)" == main ]] || fail "Use main"
 [[ "$(git remote get-url origin)" == *yussyakmal-dotcom/odoofromzero* ]] || fail "Wrong repo"
-REF=b7813e0d7be375d736e66755e52debe5426ae1fb
+REF=131c9475e12bfa28158b75d06a0c7be78bb192ad
+BASE=98371e0c4780e1221b86783c96750894a2c1d17a
 REL=addons/ya_mo_scrap_navigation/views/scrap_navigation_views.xml
 ACTIVE=/opt/odoo19/custom-addons/ya_mo_scrap_navigation/views/scrap_navigation_views.xml
 DB=erp-yussyakmal-mrp-test-RO_SO
@@ -22,7 +23,7 @@ sudo test -f "$ACTIVE" && ! sudo test -L "$ACTIVE" || fail "Active XML missing o
 STAGE="$(mktemp -d /tmp/ya-scrap-ux.XXXXXXXX)"
 trap 'rm -rf -- "$STAGE"' EXIT
 chmod 755 "$STAGE"
-git show "$REF^:$REL" > "$STAGE/old.xml"
+git show "$BASE:$REL" > "$STAGE/old.xml"
 git show "$REF:$REL" > "$STAGE/new.xml"
 chmod 644 "$STAGE/"*.xml
 if ! sudo cmp -s "$STAGE/old.xml" "$ACTIVE" && ! sudo cmp -s "$STAGE/new.xml" "$ACTIVE"; then
@@ -50,7 +51,8 @@ def action_mode(tree):
     return tree.xpath("//record[@id='action_scrap_production']/field[@name='view_mode']")[0]
 # Verify the only XML changes are presentation/row navigation.
 a=arch(old)
-a.set("no_open","1")
+a.set("action","action_ya_scrap_from_list")
+a.set("type","object")
 a.xpath("./field[@name='product_id']")[0].set("options","{'no_open': True}")
 button=a.xpath("./button[@name='action_ya_scrap_from_list']")[0]
 button.set("string","Input Scrap")
@@ -69,6 +71,9 @@ try:
     assert canonical(current) in (canonical(arch(original)),canonical(target)),"STOP_LIVE_VIEW_DRIFT"
     assert action.res_model=="mrp.production" and action.view_id==v and action.view_mode in ("list,form","list")
     assert not action.view_ids.filtered(lambda av:av.view_mode!="list"),"STOP_UNEXPECTED_ACTION_VIEW"
+    rng=etree.RelaxNG(etree.parse("/opt/odoo19/odoo/odoo/addons/base/rng/list_view.rng"))
+    rng.assertValid(target)
+    print("ODOO19_LIST_XML_SCHEMA_PASS")
     if canonical(current)!=canonical(target):
         v.write({"arch_db":etree.tostring(target,encoding="unicode")})
     if action.view_mode!="list":
@@ -76,13 +81,14 @@ try:
     resolved=v._get_combined_arch()
     if isinstance(resolved,(str,bytes)):
         resolved=etree.fromstring(resolved.encode() if isinstance(resolved,str) else resolved)
-    assert resolved.get("no_open")=="1"
+    assert resolved.get("action")=="action_ya_scrap_from_list" and resolved.get("type")=="object"
+    assert "no_open" not in resolved.attrib
     btn=resolved.xpath("./button[@name='action_ya_scrap_from_list']")
     assert len(btn)==1 and btn[0].get("string")=="Input Scrap" and btn[0].get("type")=="object"
     assert btn[0].get("invisible")=="ya_scrap_nav_status != 'ready'" and not btn[0].get("icon")
     assert all(kind!="form" for vid,kind in action.views)
     assert not resolved.xpath("//button[contains(@name,'unbuild')]")
-    print("SCRAP_LIST_ONLY_AND_EXPLICIT_BUTTON_PASS")
+    print("SCRAP_ROW_ACTION_AND_EXPLICIT_BUTTON_PASS")
     mo=env["mrp.production"].search([("name","=","ASN/MO/00124"),("company_id","=",env.company.id)],limit=1)
     if mo and mo.ya_scrap_nav_status=="ready":
         native=mo.button_scrap()
