@@ -13,7 +13,7 @@ while IFS= read -r path; do
     live="/opt/odoo19/custom-addons/${path#addons/}"
     git show "$BASE:$path" > "$STAGE/old.py"
     git show "$CANDIDATE:$path" > "$STAGE/new.py"
-    "$PY" -c 'import sys; compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec")' "$STAGE/new.py"
+    sudo -u odoo19 "$PY" -c 'import sys; compile(sys.stdin.buffer.read(),sys.argv[1],"exec")' "$path" < "$STAGE/new.py"
     if sudo cmp -s "$STAGE/old.py" "$live"; then
         echo "LIVE_BASELINE_MATCH: $path"
     elif sudo cmp -s "$STAGE/new.py" "$live"; then
