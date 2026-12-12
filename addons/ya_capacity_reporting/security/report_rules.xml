@@ -4,4 +4,9 @@
     <field name="model_id" ref="model_ya_store_receipt_difference"/>
     <field name="domain_force">[('company_id','in',company_ids)]</field>
   </record>
+  <record id="rule_inventory_report_company" model="ir.rule">
+    <field name="name">YA Inventory Report — allowed companies</field>
+    <field name="model_id" ref="model_ya_inventory_material_report"/>
+    <field name="domain_force">[('company_id','in',company_ids)]</field>
+  </record>
 </odoo>
