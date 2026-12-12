@@ -1,4 +1,4 @@
-"""Explicit DEV-only bulk activation of the 444 BoMs from the owner-reviewed preview.
+"""Explicit DEV-only bulk activation of the 535 BoMs including owner-approved ice SKU 10543.
 No MO writes, no changes to BoM quantities, no stock/accounting posting.
 Run during a quiet DEV configuration window. Output includes old modes for reversal.
 """
@@ -22,6 +22,8 @@ def component(line):
         return "review"
     if cat in ACTUAL:
         return "actual"
+    if p.default_code=="10543" and cat=="All / Bahan Baku / Lain":
+        return "plan"
     if cat in RECIPE_EXCEPT:
         return "review"
     if cat.startswith("All / Bahan Baku / ") or cat in ("All / Premix","All / WIP Dapur"):
@@ -48,17 +50,38 @@ try:
     boms=env["mrp.bom"].sudo().search([("active","=",True),("company_id","in",[False]+env.companies.ids)])
     assert len(boms)==955 and len(boms.bom_line_ids)==8502, "STOP_MASTER_COUNT_DRIFT"
     classifications=Counter(classify(b) for b in boms)
-    assert classifications=={"candidate":444,"review_component":94,"review_output_category":417},classifications
+    assert classifications=={"candidate":535,"review_component":3,"review_output_category":417},classifications
     candidates=boms.filtered(lambda b:classify(b)=="candidate")
     digest=hashlib.sha256(",".join(map(str,sorted(candidates.ids))).encode()).hexdigest()
-    assert digest=="8ef953dae003e2914a73b17732296c96237989b403d9d96fa146c1d822f24d80","STOP_CANDIDATE_ID_DRIFT"
+    assert digest=="ba32e5dc425b1f12a74f82442e8bb18afa4048f29bb224f544cc59d0737530b3","STOP_CANDIDATE_ID_DRIFT"
     all_lines=boms.bom_line_ids
     desired={l.id:component(l) for l in candidates.bom_line_ids}
-    assert Counter(desired.values())=={"plan":4202,"actual":784}
+    # Original 444 candidate identities/counts remain frozen; the only expansion
+    # is the 91 BoMs previously excluded exclusively for ice 10543.
+    def original_candidate(b):
+        return not any(l.product_id.default_code=="10543" and
+                       l.product_id.categ_id.complete_name=="All / Bahan Baku / Lain"
+                       for l in b.bom_line_ids)
+    original=candidates.filtered(original_candidate)
+    assert len(original)==444
+    assert hashlib.sha256(",".join(map(str,sorted(original.ids))).encode()).hexdigest()=="8ef953dae003e2914a73b17732296c96237989b403d9d96fa146c1d822f24d80"
+    assert Counter(desired[l.id] for l in original.bom_line_ids)=={"plan":4202,"actual":784}
+    extra=candidates-original
+    assert len(extra)==91
+    ice_lines=extra.bom_line_ids.filtered(lambda l:l.product_id.default_code=="10543")
+    assert ice_lines and all(desired[l.id]=="plan" for l in ice_lines)
+    print("OWNER_APPROVED_ICE_BOM_EXPANSION:",len(extra),"ICE_LINES:",len(ice_lines))
+    print("EXPANDED_LINE_COUNTS:",dict(Counter(desired.values())))
     old={l.id:l.ya_consumption_basis for l in all_lines}
     changes={i:m for i,m in desired.items() if old[i]!=m}
     assert all(old[i]=="actual" and m=="plan" for i,m in changes.items()),"STOP_EXISTING_CUSTOM_BASIS"
-    assert len(changes) in (4194,0),("STOP_CHANGE_COUNT_DRIFT",len(changes))
+    original_changes=sum(l.id in changes for l in original.bom_line_ids)
+    assert original_changes in (4194,0),("STOP_ORIGINAL_CHANGE_COUNT_DRIFT",original_changes)
+    # The extra group must be unconfigured or already fully matching, never
+    # silently overwrite a partial/manual mapping.
+    extra_plan=extra.bom_line_ids.filtered(lambda l:desired[l.id]=="plan")
+    extra_changes=sum(l.id in changes for l in extra_plan)
+    assert extra_changes in (len(extra_plan),0),("STOP_EXTRA_PARTIAL_CONFIGURATION",extra_changes)
     # No retroactive snapshot changes; stop if a new linked open order needs review.
     mos=env["mrp.production"].sudo().search([("state","not in",["done","cancel"]),("bom_id","in",candidates.ids)])
     for mo in mos:
@@ -93,9 +116,9 @@ try:
             print("VERIFIED_SAMPLE:",code,b.id,dict(Counter(b.bom_line_ids.mapped("ya_consumption_basis"))))
     env.cr.commit()
     print("DEV_BULK_COMPONENT_BASIS_APPLY_PASS")
-    print("CANDIDATE_BOMS: 444; PLAN_LINES: 4202; ACTUAL_LINES: 784")
+    print("CANDIDATE_BOMS: 535; LINE_COUNTS:",dict(Counter(desired.values())))
     print("CHANGED_LINES:",len(changes))
-    print("REVIEW_BOMS_UNCHANGED: 511")
+    print("REVIEW_BOMS_UNCHANGED: 420")
     print("RECIPE_QTY_UOM_UNCHANGED: YES")
     print("MO_SNAPSHOT_WRITES: NONE")
     print("STOCK_ACCOUNTING_POSTING: NONE")
