@@ -4,6 +4,7 @@ from math import isfinite
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 from odoo.tools import float_compare
+from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 from odoo.addons.ya_sale_production_capacity.models.final_packing_proposal_rules import source_digest
 from odoo.addons.ya_sale_production_capacity.models.pp1_native_sources import DB
 
@@ -44,6 +45,7 @@ class StoreReceiptDifference(models.TransientModel):
 
     company_id = fields.Many2one("res.company", required=True, readonly=True)
     delivery_date = fields.Date(string="Tanggal Kirim", required=True, readonly=True)
+    delivery_date_label = fields.Char(string="Tanggal Kirim", compute="_compute_delivery_date_label")
     slot = fields.Selection([("S1", "S1"), ("S2", "S2"), ("S3", "S3")], required=True, readonly=True)
     store_id = fields.Many2one("stock.warehouse", string="Toko", required=True, readonly=True)
     product_id = fields.Many2one("product.product", string="Produk", required=True, readonly=True)
@@ -55,6 +57,11 @@ class StoreReceiptDifference(models.TransientModel):
     receipt_id = fields.Many2one("stock.picking", string="Receipt", required=True, readonly=True)
     dispatch_done_at = fields.Datetime(string="Waktu Kirim Aktual", readonly=True)
     receipt_done_at = fields.Datetime(string="Waktu Terima Aktual", readonly=True)
+
+    @api.depends('delivery_date')
+    def _compute_delivery_date_label(self):
+        for row in self:
+            row.delivery_date_label = format_ymondd(row.delivery_date)
 
     @api.model
     def _check_report_access(self):
