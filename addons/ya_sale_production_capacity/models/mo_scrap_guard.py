@@ -6,6 +6,7 @@ scrap and PCK scrap are not part of this kitchen FG posting extension.
 from odoo import api, models, _
 from odoo.exceptions import UserError
 from odoo.addons.ya_store_ro.models.packing_lock import lock_ro_slot
+from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 from .pp1_native_sources import DB, PP1SourceError
 from .mo_scrap_native_source import read_mo_scrap_proof
 from .mo_scrap_reconciliation_rules import units, ScrapReconciliationError
@@ -186,5 +187,6 @@ class DesignBManufacturingScrapAction(models.Model):
             default_production_id=self.id,default_product_id=self.product_id.id,
             product_ids=self.product_id.ids,default_product_uom_id=self.product_id.uom_id.id,
             default_location_id=self.location_dest_id.id,default_scrap_location_id=loss.id,
-            default_should_replenish=False)
+            default_should_replenish=False,
+            default_origin='Pengiriman %s %s' % (format_ymondd(batch.delivery_date), batch.slot))
         return action
