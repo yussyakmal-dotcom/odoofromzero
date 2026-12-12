@@ -7,6 +7,7 @@ from odoo.tools import float_compare
 from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 from odoo.addons.ya_sale_production_capacity.models.final_packing_proposal_rules import source_digest
 from odoo.addons.ya_sale_production_capacity.models.pp1_native_sources import DB
+from .integrated_ro_source import read_integrated_rows
 
 _TOKEN = object()
 _GROUPS = ("ya_store_ro.group_ya_packing_admin", "mrp.group_mrp_manager", "stock.group_stock_manager")
@@ -38,7 +39,7 @@ def _actual(picking):
 
 class StoreReceiptDifference(models.TransientModel):
     _name = "ya.store.receipt.difference"
-    _description = "Selisih Pengiriman dan Penerimaan Toko"
+    _description = "Evaluasi Pemenuhan RO Toko"
     _rec_name = "product_id"
     _order = "delivery_date desc, slot, store_id, product_id, id"
     _transient_max_hours = 4
@@ -50,11 +51,28 @@ class StoreReceiptDifference(models.TransientModel):
     store_id = fields.Many2one("stock.warehouse", string="Toko", required=True, readonly=True)
     product_id = fields.Many2one("product.product", string="Produk", required=True, readonly=True)
     uom_id = fields.Many2one("uom.uom", string="Satuan", required=True, readonly=True)
+    qty_ro = fields.Float(string="Qty RO", digits="Product Unit", readonly=True, aggregator=None)
+    qty_allocated = fields.Float(string="Qty Alokasi", digits="Product Unit", readonly=True, aggregator=None)
+    allocation_known = fields.Boolean(readonly=True)
+    sent_known = fields.Boolean(readonly=True)
+    received_known = fields.Boolean(readonly=True)
+    delta_ro = fields.Float(string="Selisih RO", digits="Product Unit", readonly=True, aggregator=None)
+    delta_distribution = fields.Float(string="Selisih Distribusi", digits="Product Unit", readonly=True, aggregator=None)
+    report_status = fields.Selection([
+        ("BELUM_ALOKASI","Belum Alokasi"),
+        ("BELUM_TERBIT_DO","Belum Terbit DO"),
+        ("TIDAK_DIALOKASIKAN","Tidak Dialokasikan"),
+        ("DO_BATAL","DO Batal"),
+        ("BELUM_KIRIM","Belum Kirim"),
+        ("RECEIPT_BATAL","Receipt Batal"),
+        ("BELUM_TERIMA","Belum Terima"),
+        ("SELESAI","Selesai"),
+    ], string="Status", readonly=True)
     qty_sent = fields.Float(string="Qty Kirim", digits="Product Unit", readonly=True, aggregator=None)
     qty_received = fields.Float(string="Qty Terima", digits="Product Unit", readonly=True, aggregator=None)
     qty_difference = fields.Float(string="Selisih", digits="Product Unit", readonly=True, aggregator=None)
-    dispatch_id = fields.Many2one("stock.picking", string="DO", required=True, readonly=True)
-    receipt_id = fields.Many2one("stock.picking", string="Receipt", required=True, readonly=True)
+    dispatch_id = fields.Many2one("stock.picking", string="DO", readonly=True)
+    receipt_id = fields.Many2one("stock.picking", string="Receipt", readonly=True)
     dispatch_done_at = fields.Datetime(string="Waktu Kirim Aktual", readonly=True)
     receipt_done_at = fields.Datetime(string="Waktu Terima Aktual", readonly=True)
 
@@ -175,9 +193,14 @@ class StoreReceiptDifference(models.TransientModel):
         return rows, dict(counts)
 
     @api.model
+    def _read_integrated_rows(self):
+        self._check_report_access()
+        return read_integrated_rows(self.env, _actual)
+
+    @api.model
     def action_open_report(self):
         self._check_report_access()
-        rows, _counts = self._read_source_rows()
+        rows, _counts = self._read_integrated_rows()
         # A fresh per-user transient snapshot on every menu open. No native
         # business writes. Old snapshots expire by native transient vacuum.
         result = self.with_context(_ya_receipt_report_token=_TOKEN).create(rows) if rows else self.browse()
@@ -192,6 +215,8 @@ class StoreReceiptDifference(models.TransientModel):
         if self.company_id != self.env.company:
             raise AccessError(_("Company laporan tidak sesuai."))
         doc = self[field]
+        if not doc:
+            raise UserError(_("Dokumen belum tersedia."))
         doc.check_access("read")
         return dict(type="ir.actions.act_window", name=doc.name, res_model="stock.picking",
                     res_id=doc.id, view_mode="form", target="current")

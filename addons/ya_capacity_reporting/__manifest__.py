@@ -1,6 +1,6 @@
 {
     'name': 'YA Capacity Reporting',
-    'version': '19.0.1.0.1',
+    'version': '19.0.1.0.2',
     'category': 'Manufacturing',
     'summary': 'Read-only business reporting for approved YA store deliveries',
     'depends': ['ya_workflow_navigation', 'ya_sale_production_capacity', 'ya_packing_store_delivery'],
