@@ -85,7 +85,10 @@ try:
     print("SCRAP_LIST_ONLY_AND_EXPLICIT_BUTTON_PASS")
     mo=env["mrp.production"].search([("name","=","ASN/MO/00124"),("company_id","=",env.company.id)],limit=1)
     if mo and mo.ya_scrap_nav_status=="ready":
+        native=mo.button_scrap()
         modal=mo.action_ya_scrap_from_list()
+        assert modal==native,"STOP_NATIVE_ACTION_NOT_IDENTICAL"
+        print("SCRAP_MENU_AND_ORIGINAL_NATIVE_ACTION_IDENTICAL_PASS")
         assert modal["res_model"]=="stock.scrap" and modal["target"]=="new"
         assert modal["context"]["default_production_id"]==mo.id
         assert modal["context"]["default_product_id"]==mo.product_id.id
