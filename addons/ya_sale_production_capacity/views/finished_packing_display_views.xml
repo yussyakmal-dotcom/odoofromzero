@@ -15,7 +15,8 @@
         <field name="ya_fg_total_mo_count" string="Total MO"/>
         <field name="ya_fg_all_transfer_count" string="Transfer"/>
         <field name="ya_fg_display_status" string="Status" widget="badge"
-               decoration-success="ya_fg_display_status in ('ready','transferred')"
+               decoration-info="ya_fg_display_status == 'ready'"
+               decoration-success="ya_fg_display_status == 'transferred'"
                decoration-warning="ya_fg_display_status in ('waiting_pp2','waiting_mo')"
                decoration-danger="ya_fg_display_status in ('review','expired')"/>
       </list>
@@ -46,7 +47,11 @@
               <field name="name" string="Batch Produksi"/>
               <field name="delivery_date_label" string="Tgl Kirim"/>
               <field name="slot"/>
-              <field name="ya_fg_display_status" string="Status"/>
+              <field name="ya_fg_display_status" string="Status" widget="badge"
+                     decoration-info="ya_fg_display_status == 'ready'"
+                     decoration-success="ya_fg_display_status == 'transferred'"
+                     decoration-warning="ya_fg_display_status in ('waiting_pp2','waiting_mo')"
+                     decoration-danger="ya_fg_display_status in ('review','expired')"/>
             </group>
             <group>
               <field name="ya_fg_total_kitchen_count" string="Jumlah Dapur"/>
