@@ -1,0 +1,123 @@
+<odoo>
+  <record id="view_production_output_report_list" model="ir.ui.view">
+    <field name="name">ya.production.output.report.list</field>
+    <field name="model">ya.production.output.report</field>
+    <field name="arch" type="xml">
+      <list string="Evaluasi Hasil Produksi" create="false" edit="false" delete="false">
+        <field name="delivery_date_label"/>
+        <field name="delivery_date" optional="hide"/>
+        <field name="slot"/>
+        <field name="warehouse_id" options="{'no_open': True}"/>
+        <field name="product_id" context="{'display_default_code': True}" options="{'no_open': True}"/>
+        <field name="uom_id"/>
+        <field name="stage"/>
+        <field name="actual_known" column_invisible="True"/>
+        <field name="net_known" column_invisible="True"/>
+        <field name="receipt_known" column_invisible="True"/>
+        <field name="qty_plan"/>
+        <field name="qty_actual" invisible="not actual_known"/>
+        <field name="delta_yield" invisible="not actual_known" decoration-danger="delta_yield &lt; 0" decoration-success="delta_yield &gt; 0"/>
+        <field name="qty_scrap" invisible="not net_known"/>
+        <field name="qty_net" invisible="not net_known"/>
+        <field name="qty_received" invisible="not receipt_known"/>
+        <field name="report_status" widget="badge"/>
+        <field name="mo_id" options="{'no_open': True}"/>
+        <button name="action_open_mo" type="object" string="Buka MO" icon="fa-industry"/>
+        <field name="scrap_ids" column_invisible="True"/>
+        <button name="action_open_scraps" type="object" string="Buka Scrap" icon="fa-external-link" invisible="not scrap_ids"/>
+        <field name="picking_id" options="{'no_open': True}" optional="hide"/>
+        <button name="action_open_transfer" type="object" string="Buka Transfer" icon="fa-external-link" invisible="not picking_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_production_output_report_search" model="ir.ui.view">
+    <field name="name">ya.production.output.report.search</field>
+    <field name="model">ya.production.output.report</field>
+    <field name="arch" type="xml">
+      <search string="Evaluasi Hasil Produksi">
+        <field name="delivery_date"/>
+        <field name="slot"/>
+        <field name="warehouse_id"/>
+        <field name="product_id"/>
+        <field name="stage"/>
+        <field name="report_status"/>
+        <field name="mo_id"/>
+        <field name="picking_id"/>
+        <filter name="yield_under" string="Produksi Kurang" domain="[('actual_known','=',True),('delta_yield','&lt;',0)]"/>
+        <filter name="yield_over" string="Produksi Lebih" domain="[('actual_known','=',True),('delta_yield','&gt;',0)]"/>
+        <separator/>
+        <filter name="kitchen_scrap" string="Ada Scrap Dapur" domain="[('net_known','=',True),('qty_scrap','&gt;',0)]"/>
+        <separator/>
+        <filter name="pending" string="Belum Selesai" domain="[('report_status','not in',['SELESAI','NETTO_NOL'])]"/>
+        <filter name="zero_net" string="Netto Nol" domain="[('report_status','=','NETTO_NOL')]"/>
+        <separator/>
+        <filter name="production_final" string="MO Final" domain="[('actual_known','=',True)]"/>
+        <separator/>
+        <filter name="net_final" string="Netto Diketahui" domain="[('net_known','=',True)]"/>
+        <separator/>
+        <filter name="receipt_final" string="Packing Final" domain="[('receipt_known','=',True)]"/>
+        <separator/>
+        <filter name="delivery_period" string="Tanggal Kirim" date="delivery_date"/>
+        <separator/>
+        <filter name="group_day" string="Tanggal Kirim" context="{'group_by':'delivery_date:day'}"/>
+        <filter name="group_week" string="Minggu Kirim" context="{'group_by':'delivery_date:week'}"/>
+        <filter name="group_month" string="Bulan Kirim" context="{'group_by':'delivery_date:month'}"/>
+        <filter name="group_warehouse" string="Dapur" context="{'group_by':'warehouse_id'}"/>
+        <filter name="group_product" string="Produk" context="{'group_by':'product_id'}"/>
+        <filter name="group_stage" string="Tahap" context="{'group_by':'stage'}"/>
+        <filter name="group_slot" string="Slot" context="{'group_by':'slot'}"/>
+      </search>
+    </field>
+  </record>
+  <record id="view_production_output_report_pivot" model="ir.ui.view">
+    <field name="name">ya.production.output.report.pivot</field>
+    <field name="model">ya.production.output.report</field>
+    <field name="arch" type="xml">
+      <pivot string="Evaluasi Hasil Produksi">
+        <field name="product_id" type="row"/>
+        <field name="warehouse_id" type="row"/>
+        <field name="delivery_date" type="col" interval="month"/>
+        <field name="qty_plan" type="measure"/>
+        <field name="qty_actual" type="measure"/>
+        <field name="delta_yield" type="measure"/>
+        <field name="qty_scrap" type="measure"/>
+        <field name="qty_net" type="measure"/>
+        <field name="qty_received" type="measure"/>
+      </pivot>
+    </field>
+  </record>
+  <record id="action_production_output_report" model="ir.actions.act_window">
+    <field name="name">Produksi - Evaluasi Hasil Produksi</field>
+    <field name="res_model">ya.production.output.report</field>
+    <field name="view_mode">list,pivot</field>
+    <field name="search_view_id" ref="view_production_output_report_search"/>
+    <field name="domain">[('id','=',False)]</field>
+    <field name="context">{'create': False, 'edit': False, 'delete': False}</field>
+    <field name="help" type="html">
+      <p>MO1/MO2 dapur Design B berdasarkan rencana beku, hasil aktual dan Scrap Dapur.</p>
+      <p>Tanggal adalah jadwal pengiriman. Qty Netto bukan saldo stok. Scrap Packing tidak mengurangi hasil dapur. Produksi legacy, Big Order dan perakitan Paket di Packing tidak tercakup.</p>
+    </field>
+  </record>
+  <record id="action_production_output_report_list_view" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/>
+    <field name="view_mode">list</field>
+    <field name="view_id" ref="view_production_output_report_list"/>
+    <field name="act_window_id" ref="action_production_output_report"/>
+  </record>
+  <record id="action_production_output_report_pivot_view" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/>
+    <field name="view_mode">pivot</field>
+    <field name="view_id" ref="view_production_output_report_pivot"/>
+    <field name="act_window_id" ref="action_production_output_report"/>
+  </record>
+  <record id="action_open_production_output_report" model="ir.actions.server">
+    <field name="name">Evaluasi Hasil Produksi</field>
+    <field name="model_id" ref="model_ya_production_output_report"/>
+    <field name="state">code</field>
+    <field name="code">action = model.action_open_report()</field>
+    <field name="group_ids" eval="[(6,0,[ref('ya_store_ro.group_ya_packing_admin'),ref('mrp.group_mrp_manager'),ref('stock.group_stock_manager')])]"/>
+  </record>
+  <menuitem id="menu_production_output_report" name="Evaluasi Hasil Produksi"
+            parent="menu_ya_reporting" action="action_open_production_output_report" sequence="30"
+            groups="ya_store_ro.group_ya_packing_admin,mrp.group_mrp_manager,stock.group_stock_manager"/>
+</odoo>

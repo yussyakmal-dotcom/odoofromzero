@@ -5,3 +5,6 @@ access_receipt_report_stock,Receipt report stock manager,model_ya_store_receipt_
 access_inventory_report_packing,Inventory report packing,model_ya_inventory_material_report,ya_store_ro.group_ya_packing_admin,1,0,1,0
 access_inventory_report_mrp,Inventory report MRP manager,model_ya_inventory_material_report,mrp.group_mrp_manager,1,0,1,0
 access_inventory_report_stock,Inventory report stock manager,model_ya_inventory_material_report,stock.group_stock_manager,1,0,1,0
+access_production_report_packing,Production report packing,model_ya_production_output_report,ya_store_ro.group_ya_packing_admin,1,0,1,0
+access_production_report_mrp,Production report MRP manager,model_ya_production_output_report,mrp.group_mrp_manager,1,0,1,0
+access_production_report_stock,Production report stock manager,model_ya_production_output_report,stock.group_stock_manager,1,0,1,0
