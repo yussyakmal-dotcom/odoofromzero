@@ -4,14 +4,14 @@
     <field name="name">mrp.production.ya.scrap.navigation.list</field>
     <field name="model">mrp.production</field>
     <field name="arch" type="xml">
-      <list string="Scrap Produksi" create="false" edit="false" delete="false"
+      <list string="Scrap Produksi" create="false" edit="false" delete="false" no_open="1"
             default_order="date_finished desc,id desc">
         <field name="ya_scrap_nav_day" string="Tgl Kirim"/>
         <field name="ya_scrap_nav_slot" string="Slot"/>
         <field name="ya_scrap_nav_kitchen" string="Dapur"/>
         <field name="ya_scrap_nav_wave" string="Tahap"/>
         <field name="name" string="MO"/>
-        <field name="product_id" string="Produk"/>
+        <field name="product_id" string="Produk" options="{'no_open': True}"/>
         <field name="ya_scrap_nav_actual" string="Hasil Aktual"/>
         <field name="ya_scrap_nav_loss" string="Scrap"/>
         <field name="ya_scrap_nav_net" string="Netto"/>
@@ -20,8 +20,8 @@
                decoration-info="ya_scrap_nav_status == 'ready'"
                decoration-warning="ya_scrap_nav_status == 'review'"
                decoration-muted="ya_scrap_nav_status in ('empty','closed')"/>
-        <button name="action_ya_scrap_from_list" string="Scrap" type="object"
-                icon="fa-trash" groups="stock.group_stock_user"
+        <button name="action_ya_scrap_from_list" string="Input Scrap" type="object"
+                class="btn-primary" groups="stock.group_stock_user"
                 invisible="ya_scrap_nav_status != 'ready'"/>
       </list>
     </field>
@@ -29,7 +29,7 @@
   <record id="action_scrap_production" model="ir.actions.act_window">
     <field name="name">Scrap Produksi</field>
     <field name="res_model">mrp.production</field>
-    <field name="view_mode">list,form</field>
+    <field name="view_mode">list</field>
     <field name="view_id" ref="view_scrap_production_list"/>
     <field name="domain">[('id','=',False)]</field>
     <field name="context">{'create': False}</field>
