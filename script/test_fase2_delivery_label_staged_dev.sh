@@ -165,16 +165,43 @@ fixture=fixture.replace(anchor,'''
         assert all(l.product_uom_id.compare(l.qty_delivered,l.product_uom_qty)==0 for l in order.order_line)
     dispatch=dispatch.with_user(inventory)
     remember(dispatch.move_ids)
+    # RO request is not the approved shipment. Existing auto_allocate uses
+    # prorata_surplus for ordinary RO; keep its current behavior untouched.
+    approved_rows=[r for r in rev.evidence["validated"]["rows"] if r["kind"]=="RO"]
+    assert len(approved_rows)==1
+    approved=approved_rows[0]
+    assert approved["source_id"]==ro.id and approved["recipient_id"]==store.id
+    assert approved["product_id"]==product.id and approved["qty_requested"]==4
+    expected=approved["qty_allocated"]
+    assert expected>0
+    def picking_qty(p,field):
+        assert p.move_ids and all(m.product_id==product for m in p.move_ids)
+        return sum(m.product_uom._compute_quantity(m[field],product.uom_id,round=False) for m in p.move_ids)
+    assert product.uom_id.compare(picking_qty(dispatch,"product_uom_qty"),expected)==0
+    transit=dispatch.location_dest_id
     before_store=physical(product.id,store.lot_stock_id)
+    before_transit=physical(product.id,transit)
+    before_pck=physical(product.id,pck.lot_stock_id)
+    print("RO_REQUEST_VS_APPROVED_SHIPMENT:",approved["qty_requested"],expected)
     validate_full(dispatch)
+    assert product.uom_id.compare(picking_qty(dispatch,"quantity"),expected)==0
     receipt=remember(Picking.search([("ya_source_dispatch_id","=",dispatch.id)]))
     assert len(receipt)==1 and receipt.origin==dispatch.name+" / "+label
-    assert receipt.ya_store_batch_id==batch and receipt.location_id==dispatch.location_dest_id
-    assert physical(product.id,store.lot_stock_id)==before_store
+    assert receipt.ya_store_batch_id==batch and receipt.location_id==transit
+    assert receipt.location_dest_id==store.lot_stock_id
+    assert product.uom_id.compare(picking_qty(receipt,"product_uom_qty"),expected)==0
+    assert abs(physical(product.id,store.lot_stock_id)-before_store)<1e-7
+    assert abs(physical(product.id,transit)-before_transit-expected)<1e-7
+    assert abs(physical(product.id,pck.lot_stock_id)-before_pck+expected)<1e-7
     remember(receipt.move_ids)
     receipt.action_assign()
     validate_full(receipt.with_user(inventory))
-    assert physical(product.id,store.lot_stock_id)==before_store+4
+    assert product.uom_id.compare(picking_qty(receipt,"quantity"),expected)==0
+    assert abs(physical(product.id,store.lot_stock_id)-before_store-expected)<1e-7, (
+        "STORE_DELTA_MISMATCH",before_store,physical(product.id,store.lot_stock_id),expected)
+    assert abs(physical(product.id,transit)-before_transit)<1e-7
+    assert abs(physical(product.id,pck.lot_stock_id)-before_pck+expected)<1e-7
+    print("APPROVED_DISPATCH_RECEIPT_AND_STOCK_DELTA_PASS:",expected)
     assert batch._ya_pp1_frozen_facts()==frozen and final._ya_pp2_frozen_facts()==pp2
     print("NATIVE_STORE_RECEIPT_ORIGIN_AND_STOCK_PASS:",receipt.origin)
     print("LABEL_ONLY_END_TO_END_PASS")
