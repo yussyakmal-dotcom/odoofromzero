@@ -4,7 +4,7 @@
     <field name="name">mrp.production.ya.scrap.navigation.list</field>
     <field name="model">mrp.production</field>
     <field name="arch" type="xml">
-      <list string="Scrap Produksi" create="false" edit="false" delete="false" no_open="1"
+      <list string="Scrap Produksi" create="false" edit="false" delete="false" action="action_ya_scrap_from_list" type="object"
             default_order="date_finished desc,id desc">
         <field name="ya_scrap_nav_day" string="Tgl Kirim"/>
         <field name="ya_scrap_nav_slot" string="Slot"/>
