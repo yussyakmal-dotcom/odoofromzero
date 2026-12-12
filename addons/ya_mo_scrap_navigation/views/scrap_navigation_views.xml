@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_scrap_production_list" model="ir.ui.view">
+    <field name="name">mrp.production.ya.scrap.navigation.list</field>
+    <field name="model">mrp.production</field>
+    <field name="arch" type="xml">
+      <list string="Scrap Produksi" create="false" edit="false" delete="false"
+            default_order="date_finished desc,id desc">
+        <field name="ya_scrap_nav_day" string="Tgl Kirim"/>
+        <field name="ya_scrap_nav_slot" string="Slot"/>
+        <field name="ya_scrap_nav_kitchen" string="Dapur"/>
+        <field name="ya_scrap_nav_wave" string="Tahap"/>
+        <field name="name" string="MO"/>
+        <field name="product_id" string="Produk"/>
+        <field name="ya_scrap_nav_actual" string="Hasil Aktual"/>
+        <field name="ya_scrap_nav_loss" string="Scrap"/>
+        <field name="ya_scrap_nav_net" string="Netto"/>
+        <field name="ya_scrap_nav_uom" string="Satuan"/>
+        <field name="ya_scrap_nav_status" string="Status" widget="badge"
+               decoration-info="ya_scrap_nav_status == 'ready'"
+               decoration-warning="ya_scrap_nav_status == 'review'"
+               decoration-muted="ya_scrap_nav_status in ('empty','closed')"/>
+        <button name="action_ya_scrap_from_list" string="Scrap" type="object"
+                icon="fa-trash" groups="stock.group_stock_user"
+                invisible="ya_scrap_nav_status != 'ready'"/>
+      </list>
+    </field>
+  </record>
+  <record id="action_scrap_production" model="ir.actions.act_window">
+    <field name="name">Scrap Produksi</field>
+    <field name="res_model">mrp.production</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="view_scrap_production_list"/>
+    <field name="domain">[('id','=',False)]</field>
+    <field name="context">{'create': False}</field>
+  </record>
+  <record id="action_scrap_production_menu" model="ir.actions.server">
+    <field name="name">Scrap Produksi</field>
+    <field name="model_id" ref="mrp.model_mrp_production"/>
+    <field name="state">code</field>
+    <field name="code">action = model.action_ya_open_scrap_production()</field>
+    <field name="group_ids" eval="[(6,0,[ref('stock.group_stock_user')])]"/>
+  </record>
+  <menuitem id="menu_scrap_production" name="Scrap Produksi"
+            parent="ya_workflow_navigation.menu_ya_during_production"
+            action="action_scrap_production_menu" sequence="30"
+            groups="stock.group_stock_user"/>
+</odoo>
