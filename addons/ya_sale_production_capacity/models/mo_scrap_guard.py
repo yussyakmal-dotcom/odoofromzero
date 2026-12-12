@@ -188,5 +188,6 @@ class DesignBManufacturingScrapAction(models.Model):
             product_ids=self.product_id.ids,default_product_uom_id=self.product_id.uom_id.id,
             default_location_id=self.location_dest_id.id,default_scrap_location_id=loss.id,
             default_should_replenish=False,
-            default_origin='Pengiriman %s %s' % (format_ymondd(batch.delivery_date), batch.slot))
+            default_origin='%s / Pengiriman %s %s' % (
+                self.picking_type_id.warehouse_id.code, format_ymondd(batch.delivery_date), batch.slot))
         return action
