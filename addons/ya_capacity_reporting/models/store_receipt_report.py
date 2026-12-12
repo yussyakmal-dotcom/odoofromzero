@@ -3,7 +3,7 @@ from collections import defaultdict, Counter
 from math import isfinite
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
-from odoo.tools import float_compare
+from odoo.tools import SQL, float_compare
 from odoo.addons.ya_store_ro.models.date_labels import format_ymondd
 from odoo.addons.ya_sale_production_capacity.models.final_packing_proposal_rules import source_digest
 from odoo.addons.ya_sale_production_capacity.models.pp1_native_sources import DB
@@ -51,13 +51,13 @@ class StoreReceiptDifference(models.TransientModel):
     store_id = fields.Many2one("stock.warehouse", string="Toko", required=True, readonly=True)
     product_id = fields.Many2one("product.product", string="Produk", required=True, readonly=True)
     uom_id = fields.Many2one("uom.uom", string="Satuan", required=True, readonly=True)
-    qty_ro = fields.Float(string="Qty RO", digits="Product Unit", readonly=True, aggregator=None)
+    qty_ro = fields.Float(string="Qty RO", digits="Product Unit", readonly=True, aggregator="sum")
     qty_allocated = fields.Float(string="Qty Alokasi", digits="Product Unit", readonly=True, aggregator=None)
     allocation_known = fields.Boolean(readonly=True)
     sent_known = fields.Boolean(readonly=True)
     received_known = fields.Boolean(readonly=True)
-    delta_ro = fields.Float(string="Selisih RO", digits="Product Unit", readonly=True, aggregator=None)
-    delta_distribution = fields.Float(string="Selisih Distribusi", digits="Product Unit", readonly=True, aggregator=None)
+    delta_ro = fields.Float(string="Selisih RO", digits="Product Unit", readonly=True, aggregator="sum")
+    delta_distribution = fields.Float(string="Selisih Distribusi", digits="Product Unit", readonly=True, aggregator="sum")
     report_status = fields.Selection([
         ("BELUM_ALOKASI","Belum Alokasi"),
         ("BELUM_TERBIT_DO","Belum Terbit DO"),
@@ -68,13 +68,58 @@ class StoreReceiptDifference(models.TransientModel):
         ("BELUM_TERIMA","Belum Terima"),
         ("SELESAI","Selesai"),
     ], string="Status", readonly=True)
-    qty_sent = fields.Float(string="Qty Kirim", digits="Product Unit", readonly=True, aggregator=None)
-    qty_received = fields.Float(string="Qty Terima", digits="Product Unit", readonly=True, aggregator=None)
+    qty_sent = fields.Float(string="Qty Kirim", digits="Product Unit", readonly=True, aggregator="sum")
+    qty_received = fields.Float(string="Qty Terima", digits="Product Unit", readonly=True, aggregator="sum")
     qty_difference = fields.Float(string="Selisih", digits="Product Unit", readonly=True, aggregator=None)
     dispatch_id = fields.Many2one("stock.picking", string="DO", readonly=True)
     receipt_id = fields.Many2one("stock.picking", string="Receipt", readonly=True)
     dispatch_done_at = fields.Datetime(string="Waktu Kirim Aktual", readonly=True)
     receipt_done_at = fields.Datetime(string="Waktu Terima Aktual", readonly=True)
+
+    # The same row grain feeds List and native Pivot. Suppress quantities
+    # when the group mixes different SKUs, UoMs, or companies; a partial
+    # period is not a known actual total. Keep a genuine numeric zero.
+    _ya_pivot_known = {
+        "qty_ro": (),
+        "qty_sent": ("sent_known",),
+        "qty_received": ("received_known",),
+        "delta_ro": ("sent_known",),
+        "delta_distribution": ("sent_known", "received_known"),
+    }
+
+    def _read_group_select(self, aggregate_spec, query):
+        expression = super()._read_group_select(aggregate_spec, query)
+        field, sep, function = aggregate_spec.partition(":")
+        if field not in self._ya_pivot_known or not sep:
+            return expression
+        if function != "sum":
+            return expression
+        conditions = [
+            SQL("COUNT(DISTINCT %s) = 1", self._field_to_sql(self._table, name, query))
+            for name in ("product_id", "uom_id", "company_id")
+        ]
+        conditions.extend(
+            SQL("BOOL_AND(COALESCE(%s, FALSE))", self._field_to_sql(self._table, name, query))
+            for name in self._ya_pivot_known[field]
+        )
+        return SQL("CASE WHEN %s THEN %s ELSE NULL END", SQL(" AND ").join(conditions), expression)
+
+    @api.model
+    @api.readonly
+    def formatted_read_grouping_sets(self, domain, grouping_sets, aggregates=(), *, order=None):
+        self._check_report_access()
+        groups = super().formatted_read_grouping_sets(
+            domain, grouping_sets, aggregates, order=order)
+        # Odoo converts SQL NULL aggregates to Python False. Native pivot
+        # displays a missing key as an empty cell and exports it blank.
+        # Do not remove numeric 0 (False == 0, but False is not numeric 0).
+        specs = {name + ":sum" for name in self._ya_pivot_known}
+        for grouping in groups:
+            for row in grouping:
+                for spec in specs.intersection(row):
+                    if row[spec] is False or row[spec] is None:
+                        del row[spec]
+        return groups
 
     @api.depends('delivery_date')
     def _compute_delivery_date_label(self):

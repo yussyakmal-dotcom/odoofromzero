@@ -44,25 +44,59 @@
         <filter name="shortage_ro" string="RO Kurang" domain="[('sent_known','=',True),('delta_ro','&lt;',0)]"/>
         <filter name="surplus_ro" string="RO Lebih" domain="[('sent_known','=',True),('delta_ro','&gt;',0)]"/>
         <filter name="receipt_difference" string="Selisih Distribusi" domain="[('sent_known','=',True),('received_known','=',True),('delta_distribution','&lt;',0)]"/>
+        <separator/>
         <filter name="not_complete" string="Belum Selesai" domain="[('report_status','not in',['SELESAI','TIDAK_DIALOKASIKAN'])]"/>
+        <separator/>
+        <filter name="sent_complete" string="Kirim Final" domain="[('sent_known','=',True)]"/>
+        <filter name="receipt_complete" string="Terima Final" domain="[('sent_known','=',True),('received_known','=',True)]"/>
         <separator/>
         <filter name="filter_delivery_date" string="Tanggal Kirim" date="delivery_date"/>
         <separator/>
         <filter name="group_date" string="Tanggal Kirim" context="{'group_by':'delivery_date:day'}"/>
+        <filter name="group_week" string="Minggu Kirim" context="{'group_by':'delivery_date:week'}"/>
+        <filter name="group_month" string="Bulan Kirim" context="{'group_by':'delivery_date:month'}"/>
         <filter name="group_slot" string="Slot" context="{'group_by':'slot'}"/>
         <filter name="group_store" string="Toko" context="{'group_by':'store_id'}"/>
         <filter name="group_product" string="Produk" context="{'group_by':'product_id'}"/>
       </search>
     </field>
   </record>
+  <record id="view_store_receipt_difference_pivot" model="ir.ui.view">
+    <field name="name">ya.store.receipt.difference.pivot</field>
+    <field name="model">ya.store.receipt.difference</field>
+    <field name="arch" type="xml">
+      <pivot string="Evaluasi Pemenuhan RO Toko">
+        <field name="product_id" type="row"/>
+        <field name="store_id" type="row"/>
+        <field name="delivery_date" type="col" interval="month"/>
+        <field name="qty_ro" type="measure"/>
+        <field name="qty_sent" type="measure"/>
+        <field name="qty_received" type="measure"/>
+        <field name="delta_ro" type="measure"/>
+        <field name="delta_distribution" type="measure"/>
+      </pivot>
+    </field>
+  </record>
   <record id="action_store_receipt_difference" model="ir.actions.act_window">
     <field name="name">Evaluasi Pemenuhan RO Toko</field>
     <field name="res_model">ya.store.receipt.difference</field>
-    <field name="view_mode">list</field>
+    <field name="view_mode">list,pivot</field>
     <field name="view_id" ref="view_store_receipt_difference_list"/>
     <field name="search_view_id" ref="view_store_receipt_difference_search"/>
     <field name="domain">[('id','=',False)]</field>
     <field name="context">{'create': False, 'edit': False, 'delete': False}</field>
+  </record>
+  <record id="action_store_receipt_difference_pivot_view" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/>
+    <field name="view_mode">pivot</field>
+    <field name="view_id" ref="view_store_receipt_difference_pivot"/>
+    <field name="act_window_id" ref="action_store_receipt_difference"/>
+  </record>
+  <record id="action_store_receipt_difference_list_view" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/>
+    <field name="view_mode">list</field>
+    <field name="view_id" ref="view_store_receipt_difference_list"/>
+    <field name="act_window_id" ref="action_store_receipt_difference"/>
   </record>
   <record id="action_open_store_receipt_difference" model="ir.actions.server">
     <field name="name">Evaluasi Pemenuhan RO Toko</field>
